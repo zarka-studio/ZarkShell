@@ -37,13 +37,15 @@ Tekan **`Alt + Space`** dari aplikasi mana saja untuk:
 
 ## Unduh & Instalasi
 
+> **Paling Mudah (Tanpa Coding / Tanpa CMD):** Langsung unduh file siap pakai di halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)**.
+
 ### Opsi A — Installer Resmi (Disarankan)
-1. Unduh **`ZarkaShell-Setup-v1.0.0-x64.exe`** dari halaman Release.
+1. Buka halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)** dan unduh **`ZarkaShell-Setup-v1.0.0-x64.exe`**.
 2. Jalankan file installer (tidak perlu hak Administrator / UAC).
 3. Selesai! ZarkaShell terpasang rapi di `%LOCALAPPDATA%\ZarkaShell`, terdaftar di **Windows Settings → Installed Apps**, lengkap dengan opsi **Uninstall** bersih.
 
 ### Opsi B — Versi Portabel (Tanpa Instalasi)
-1. Unduh **`ZarkaShell-v1.0.0-Portable-x64.zip`**.
+1. Unduh **`ZarkaShell-v1.0.0-Portable-x64.zip`** dari halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)**.
 2. Ekstrak ke folder mana saja, lalu jalankan **`ZarkaShell.exe`**.
 
 > **Catatan Windows SmartScreen:** Karena aplikasi indie open-source ini belum menggunakan sertifikat *code-signing* berbayar, Windows SmartScreen mungkin menampilkan peringatan *"Windows protected your PC"* pada klik pertama. Klik **More info → Run anyway** (atau verifikasi hash melalui `SHA256SUMS.txt` / kompilasi langsung dari source di bawah).
@@ -65,14 +67,25 @@ Tekan **`Alt + Space`** dari aplikasi mana saja untuk:
 
 ---
 
-## Build dari Source Code
-Cukup jalankan PowerShell di folder proyek (memakai `csc.exe` bawaan Windows, tanpa Visual Studio):
+## Build dari Source Code (Opsional untuk Developer)
+Tidak perlu Visual Studio — cukup memakai `csc.exe` bawaan Windows.
 
-```powershell
-# Compile ZarkaShell.exe saja
+**1. Unduh source code dulu** (lewat tombol hijau **Code → Download ZIP** lalu ekstrak, atau lewat Git):
+
+```bat
+git clone https://github.com/zarkasih081/ZarkShell.git
+cd ZarkShell
+```
+
+**2. Compile `ZarkaShell.exe` saja** (hasil di folder `dist\ZarkaShell.exe`):
+
+```bat
 powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
 
-# Build paket rilis lengkap (Installer EXE + Portable ZIP + SHA256SUMS.txt)
+**3. Atau build paket rilis lengkap** (Installer EXE + Portable ZIP + `SHA256SUMS.txt` di folder `release\`):
+
+```bat
 powershell -ExecutionPolicy Bypass -File .\package.ps1
 ```
 
