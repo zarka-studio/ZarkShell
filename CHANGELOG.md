@@ -1,5 +1,16 @@
 # Changelog — ZarkaShell by Zarka Studio
 
+## v1.1.0 (2026-12-14)
+Pembaruan pengalaman preview jendela & notifikasi update yang jauh lebih informatif.
+
+### Fitur & Perbaikan Baru
+- **Live Preview Jendela Minimized (seperti Taskbar Bawaan Windows):** Hover preview di dock kini tetap mendaftarkan `DwmRegisterThumbnail` untuk jendela yang sedang di-minimize agar isi terakhir jendela langsung terlihat (dengan fallback otomatis hanya jika Windows DWM benar-benar tidak menyimpan cached surface).
+- **Notifikasi Update Interaktif 4-Lapis:**
+  - **Tombol Badge `Update vX.Y.Z` Persisten di Bar** + titik indikator di ikon Pengaturan yang tetap terlihat selama ada versi baru.
+  - **Popup Kartu `Pembaruan ZarkaShell Tersedia!` (`UpdateAvailableFlyout`):** Menampilkan perubahan versi, catatan rilis dari GitHub, progress bar unduhan & verifikasi SHA-256, tombol **Update Sekarang (1-Klik)**, **Lihat di GitHub**, dan **Nanti Saja** (otomatis muncul sekali saat rilis baru terdeteksi tanpa mengganggu game fullscreen).
+  - **Notifikasi System Tray Windows (Balloon Tip)** + menu klik kanan tray untuk cek/pasang pembaruan — klik notifikasi langsung membuka popup update.
+  - **Timer Cek Berkala Tiap 4 Jam** di latar belakang (memperbaiki pengecekan yang sebelumnya hanya berjalan satu kali saat startup).
+
 ## v1.0.0 (2026-12-13)
 Rilis publik perdana **ZarkaShell** oleh **Zarka Studio**.
 

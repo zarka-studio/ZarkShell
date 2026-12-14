@@ -14,13 +14,13 @@
 - **Auto Tema Siang / Malam** (opsional 06:00 & 18:00).
 
 ### 2. Floating Taskbar & Power Controls
-- **60 FPS Spring Wave Dock** dengan **Multi-Window Live Preview 60 FPS** (GPU DWM `DwmRegisterThumbnail`).
+- **60 FPS Spring Wave Dock** dengan **Multi-Window Live Preview 60 FPS** (GPU DWM `DwmRegisterThumbnail`), termasuk menampilkan isi jendela yang sedang di-minimize seperti taskbar bawaan Windows.
 - **Volume Mixer Per-Aplikasi** (WASAPI `IAudioSessionManager2`) langsung dari bar.
 - **Drag-and-Drop Pin:** Seret file `.exe` atau `.lnk` langsung ke atas bar untuk menyematkan aplikasi.
 - **Smart Dodge Mode:** Otomatis mundur saat tertutup jendela maksimal & muncul kembali saat kursor menyentuh tepi layar.
 - **Tahan Game Fullscreen & `Win + D`:** Otomatis bersembunyi saat bermain game fullscreen dan tetap tampil sempurna di atas desktop saat menekan `Win + D`.
 - **Smart Battery Guardian:** Pengingat otomatis saat baterai ≤ 20% dan saat baru mencapai 100%.
-- **Auto-Updater GitHub Releases:** Mengecek rilis terbaru otomatis di latar belakang, mendukung update 1-klik atau otomatis penuh untuk versi Installer (`--silent`) & Portabel dengan verifikasi wajib **SHA-256**.
+- **Auto-Updater & Notifikasi Pembaruan GitHub Releases:** Cek rilis otomatis di latar belakang (saat startup & tiap 4 jam), tombol badge **`Update vX.Y.Z`** persisten di taskbar, popup **Pembaruan Tersedia** lengkap dengan catatan rilis & progress bar 1-klik, notifikasi balon Windows System Tray, serta verifikasi wajib **SHA-256** untuk mode Installer (`--silent`) & Portabel.
 
 ### 3. Interactive Wallpaper Dashboard (3 Halaman + Control Deck + Shortcuts)
 - **Halaman Home:** Jam digital besar, Cuaca live + prakiraan 3 hari, **Jadwal Sholat 5 Waktu (Kemenag RI)** + pengingat masuk waktu, **Kartu Musik SMTC** (sampul album, latar blur, seek bar interaktif, equalizer live, pindah sesi audio), serta 4 grafik sparkline (`CPU`, `RAM`, `NETWORK`, `STORAGE`).
@@ -41,12 +41,12 @@ Tekan **`Alt + Space`** dari aplikasi mana saja untuk:
 > **Paling Mudah (Tanpa Coding / Tanpa CMD):** Langsung unduh file siap pakai di halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)**.
 
 ### Opsi A — Installer Resmi (Disarankan)
-1. Buka halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)** dan unduh **`ZarkaShell-Setup-v1.0.0-x64.exe`**.
+1. Buka halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)** dan unduh **`ZarkaShell-Setup-v1.1.0-x64.exe`**.
 2. Jalankan file installer (tidak perlu hak Administrator / UAC).
 3. Selesai! ZarkaShell terpasang rapi di `%LOCALAPPDATA%\ZarkaShell`, terdaftar di **Windows Settings → Installed Apps**, lengkap dengan opsi **Uninstall** bersih.
 
 ### Opsi B — Versi Portabel (Tanpa Instalasi)
-1. Unduh **`ZarkaShell-v1.0.0-Portable-x64.zip`** dari halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)**.
+1. Unduh **`ZarkaShell-v1.1.0-Portable-x64.zip`** dari halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)**.
 2. Ekstrak ke folder mana saja, lalu jalankan **`ZarkaShell.exe`**.
 
 > **Catatan Windows SmartScreen:** Karena aplikasi indie open-source ini belum menggunakan sertifikat *code-signing* berbayar, Windows SmartScreen mungkin menampilkan peringatan *"Windows protected your PC"* pada klik pertama. Klik **More info → Run anyway** (atau verifikasi hash melalui `SHA256SUMS.txt` / kompilasi langsung dari source di bawah).
