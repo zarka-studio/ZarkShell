@@ -13,7 +13,8 @@ namespace AuraBar
     /// <summary>
     /// Multi-Window Live GPU-composited thumbnail preview popup powered by Windows DWM (DwmRegisterThumbnail).
     /// Displays 1 to 4 open windows side-by-side at 60 FPS with ~0% CPU, native Windows 11 rounded corners,
-    /// click-to-focus per window, quick close ('x') per window, and minimized indicator fallback.
+    /// click-to-focus per window, quick close ('x') per window, cached previews for minimized windows,
+    /// and a fallback indicator only when DWM has no cached surface.
     /// </summary>
     public class WindowPreviewPopup : Window
     {
@@ -22,6 +23,8 @@ namespace AuraBar
             public IntPtr TargetHwnd;
             public IntPtr ThumbHandle;
             public Border PreviewHost;
+            public TextBlock FallbackHint;
+            public bool IsMinimized;
         }
 
         private readonly List<PreviewSlot> _slots = new List<PreviewSlot>();
@@ -208,24 +211,24 @@ namespace AuraBar
                 Grid.SetRow(hdr, 0);
                 layout.Children.Add(hdr);
 
-                // Live thumbnail host
-                var minHint = new TextBlock
+                // Live/cached thumbnail host (fallback text stays hidden unless DWM has no cached surface)
+                var fallbackHint = new TextBlock
                 {
-                    Text = "Jendela diminimalkan\nKlik untuk membuka",
+                    Text = isMin ? "Jendela diminimalkan\nKlik untuk membuka" : "Pratinjau tidak tersedia\nKlik untuk membuka",
                     FontFamily = UiHelpers.UiFont,
                     FontSize = 11,
                     Foreground = theme.TextSecondary,
                     TextAlignment = TextAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Visibility = isMin ? Visibility.Visible : Visibility.Collapsed
+                    Visibility = Visibility.Collapsed
                 };
                 var previewHost = new Border
                 {
                     Background = hostBg,
                     CornerRadius = new CornerRadius(7),
                     Margin = new Thickness(0, 4, 0, 0),
-                    Child = minHint
+                    Child = fallbackHint
                 };
                 Grid.SetRow(previewHost, 1);
                 layout.Children.Add(previewHost);
@@ -255,10 +258,13 @@ namespace AuraBar
                 };
 
                 _cardsRow.Children.Add(card);
-                if (!isMin)
+                _slots.Add(new PreviewSlot
                 {
-                    _slots.Add(new PreviewSlot { TargetHwnd = win.Handle, PreviewHost = previewHost });
-                }
+                    TargetHwnd = win.Handle,
+                    PreviewHost = previewHost,
+                    FallbackHint = fallbackHint,
+                    IsMinimized = isMin
+                });
             }
 
             // Position cleanly anchored above/below dock tile
@@ -298,43 +304,62 @@ namespace AuraBar
 
             foreach (var slot in _slots)
             {
+                bool bound = false;
+                IntPtr thumb = IntPtr.Zero;
                 try
                 {
-                    IntPtr thumb;
-                    if (NativeMethods.DwmRegisterThumbnail(destHwnd, slot.TargetHwnd, out thumb) != 0 || thumb == IntPtr.Zero)
-                        continue;
-                    slot.ThumbHandle = thumb;
-
-                    NativeMethods.PSIZE srcSize;
-                    if (NativeMethods.DwmQueryThumbnailSourceSize(thumb, out srcSize) != 0 || srcSize.x <= 0 || srcSize.y <= 0)
+                    if (NativeMethods.DwmRegisterThumbnail(destHwnd, slot.TargetHwnd, out thumb) == 0 && thumb != IntPtr.Zero)
                     {
-                        srcSize.x = 16;
-                        srcSize.y = 9;
+                        NativeMethods.PSIZE srcSize;
+                        bool hasValidSize = NativeMethods.DwmQueryThumbnailSourceSize(thumb, out srcSize) == 0
+                            && srcSize.x > 0 && srcSize.y > 0
+                            && !(slot.IsMinimized && srcSize.x <= 180 && srcSize.y <= 60);
+
+                        if (hasValidSize)
+                        {
+                            Point hostOrigin = slot.PreviewHost.TranslatePoint(new Point(0, 0), this);
+                            int boxL = (int)Math.Round(hostOrigin.X * dpiX) + 2;
+                            int boxT = (int)Math.Round(hostOrigin.Y * dpiY) + 2;
+                            int boxW = Math.Max(40, (int)Math.Round(slot.PreviewHost.ActualWidth * dpiX) - 4);
+                            int boxH = Math.Max(40, (int)Math.Round(slot.PreviewHost.ActualHeight * dpiY) - 4);
+
+                            double scale = Math.Min((double)boxW / srcSize.x, (double)boxH / srcSize.y);
+                            int drawW = Math.Max(20, (int)Math.Round(srcSize.x * scale));
+                            int drawH = Math.Max(20, (int)Math.Round(srcSize.y * scale));
+                            int drawL = boxL + (boxW - drawW) / 2;
+                            int drawT = boxT + (boxH - drawH) / 2;
+
+                            var props = new NativeMethods.DWM_THUMBNAIL_PROPERTIES
+                            {
+                                dwFlags = NativeMethods.DWM_TNP_RECTDESTINATION | NativeMethods.DWM_TNP_VISIBLE | NativeMethods.DWM_TNP_OPACITY | NativeMethods.DWM_TNP_SOURCECLIENTAREAONLY,
+                                rcDestination = new NativeMethods.RECT { Left = drawL, Top = drawT, Right = drawL + drawW, Bottom = drawT + drawH },
+                                opacity = 255,
+                                fVisible = true,
+                                fSourceClientAreaOnly = false
+                            };
+                            if (NativeMethods.DwmUpdateThumbnailProperties(thumb, ref props) == 0)
+                            {
+                                slot.ThumbHandle = thumb;
+                                bound = true;
+                            }
+                        }
                     }
-
-                    Point hostOrigin = slot.PreviewHost.TranslatePoint(new Point(0, 0), this);
-                    int boxL = (int)Math.Round(hostOrigin.X * dpiX) + 2;
-                    int boxT = (int)Math.Round(hostOrigin.Y * dpiY) + 2;
-                    int boxW = Math.Max(40, (int)Math.Round(slot.PreviewHost.ActualWidth * dpiX) - 4);
-                    int boxH = Math.Max(40, (int)Math.Round(slot.PreviewHost.ActualHeight * dpiY) - 4);
-
-                    double scale = Math.Min((double)boxW / srcSize.x, (double)boxH / srcSize.y);
-                    int drawW = Math.Max(20, (int)Math.Round(srcSize.x * scale));
-                    int drawH = Math.Max(20, (int)Math.Round(srcSize.y * scale));
-                    int drawL = boxL + (boxW - drawW) / 2;
-                    int drawT = boxT + (boxH - drawH) / 2;
-
-                    var props = new NativeMethods.DWM_THUMBNAIL_PROPERTIES
-                    {
-                        dwFlags = NativeMethods.DWM_TNP_RECTDESTINATION | NativeMethods.DWM_TNP_VISIBLE | NativeMethods.DWM_TNP_OPACITY | NativeMethods.DWM_TNP_SOURCECLIENTAREAONLY,
-                        rcDestination = new NativeMethods.RECT { Left = drawL, Top = drawT, Right = drawL + drawW, Bottom = drawT + drawH },
-                        opacity = 255,
-                        fVisible = true,
-                        fSourceClientAreaOnly = false
-                    };
-                    NativeMethods.DwmUpdateThumbnailProperties(thumb, ref props);
                 }
                 catch { }
+
+                if (!bound)
+                {
+                    if (thumb != IntPtr.Zero)
+                    {
+                        try { NativeMethods.DwmUnregisterThumbnail(thumb); } catch { }
+                    }
+                    if (slot.FallbackHint != null)
+                        slot.FallbackHint.Visibility = Visibility.Visible;
+                }
+                else if (slot.FallbackHint != null)
+                {
+                    slot.FallbackHint.Visibility = Visibility.Collapsed;
+                }
             }
         }
 
