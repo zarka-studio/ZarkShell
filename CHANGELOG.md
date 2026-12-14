@@ -1,0 +1,17 @@
+# Changelog — ZarkaShell by Zarka Studio
+
+## v1.0.0 (2026-12-13)
+Rilis publik perdana **ZarkaShell** oleh **Zarka Studio**.
+
+### Fitur Utama
+- **Multi-Style Theme Engine (8 Tema):** Dark Glass, Liquid Clear, Light Glass, OLED Pitch, Warm Paper, Catppuccin Mocha, Nord Frost, dan Cyber Neon.
+- **Studio Tema & Wallpaper (1-Klik):** 6 preset wallpaper 1920×1080 minimalis + **4 koleksi gambar pemandangan HD** (*Senja Pegunungan, Aurora Malam, Sakura Pagi, Neon Horizon*) + dukungan gambar kustom (otomatis menyesuaikan HUD jadi bening) yang menyinkronkan seluruh Virtual Desktop Windows 11 dan Lock Screen.
+- **Kejelasan Gambar di Balik HUD:** Slider live `Transparansi Kartu HUD` (`5%–95%`), 3 preset cepat (`Bening` / `Seimbang` / `Solid`), bayangan teks tajam untuk keterbacaan di atas foto, serta tombol 1-klik **Intip Wallpaper** (ikon mata) di Dashboard.
+- **Interactive 3-Page Wallpaper Dashboard:** Home (Jam, Cuaca, Jadwal Sholat Kemenag RI 5 waktu, Kartu Musik SMTC + Seek + Equalizer, Sparklines), Planner (Agenda Quick-Add, Focus Timer, Catatan Cepat), dan System (Telemetri 2×2 + Optimalkan RAM 1-Klik).
+- **Floating Taskbar Modern:** 60 FPS Spring Wave Dock, Multi-Window Live Preview 60 FPS (DWM), Volume Mixer Per-Aplikasi (WASAPI), Drag-and-Drop Pin, Smart Dodge, Battery Guardian, dan `Alt+Space` Command Palette.
+- **Installer & Uninstaller Native (`ZarkaShell-Setup-v1.0.0-x64.exe`):** Instalasi per-user tanpa Admin, terdaftar resmi di Windows Installed Apps, Startup kilat (`ZarkaShell_InstantLogon`), serta paket Portabel ZIP + `SHA256SUMS.txt`.
+
+### Stabilitas & Keamanan
+- Persistensi Dashboard saat `Win + D` melalui owner desktop (`Progman`/`SHELLDLL_DefView`).
+- WorkArea cerdas berbasis `SHAppBarMessage(ABM_GETSTATE)` untuk mencegah jendela aplikasi terpotong ganda.
+- Filter privasi clipboard Password Manager, penulisan `config.json` atomik, validasi ketat impor backup `.json`, dan penghapusan interpolasi perintah PowerShell pada Lock Screen.

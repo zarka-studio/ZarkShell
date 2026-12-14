@@ -1,0 +1,82 @@
+# ZarkaShell — by Zarka Studio
+
+**ZarkaShell** adalah *desktop shell* ringan, modern, dan tanpa dependensi eksternal untuk **Windows 10 & Windows 11 (x64)** — menggabungkan **Floating Taskbar** elegan, **Interactive Wallpaper Dashboard**, dan **1-Click Theme & Wallpaper Studio** dalam satu aplikasi native (`~410 KB`, RAM idle `~16 MB`, CPU idle `< 1%`).
+
+---
+
+## Fitur Utama
+
+### 1. Multi-Style Theme Engine (8 Gaya Kaca & Non-Kaca)
+- **Glass (Kaca):** `Dark Glass`, `Liquid Clear` (refraksi optik real-time), `Light Glass`
+- **Solid Matte & Developer (0% Blur GPU):** `OLED Pitch`, `Warm Paper`, `Catppuccin Mocha`, `Nord Frost`, `Cyber Neon`
+- **Studio Tema & Wallpaper (1-Klik):** 6 preset wallpaper 1920×1080 mulus anti-banding (*Obsidian Glass, Soft Mist Glass, OLED Pitch, Warm Paper, Catppuccin, Nord Frost*), **4 koleksi gambar pemandangan HD** (*Senja Pegunungan, Aurora Malam, Sakura Pagi, Neon Horizon*), serta **Pilih Gambar Sendiri** — langsung menyelaraskan **semua Virtual Desktop Windows 11 + Lock Screen + Bar + Dashboard**.
+- **HUD Transparan & Intip Gambar:** Atur transparansi kartu HUD secara live (`5%–95%`, preset cepat `Bening` / `Seimbang` / `Solid`) plus tombol **ikon mata** di HUD untuk menyamarkan kartu sementara agar gambar wallpaper terlihat utuh tanpa mengubah posisi widget.
+- **Auto Tema Siang / Malam** (opsional 06:00 & 18:00).
+
+### 2. Floating Taskbar & Power Controls
+- **60 FPS Spring Wave Dock** dengan **Multi-Window Live Preview 60 FPS** (GPU DWM `DwmRegisterThumbnail`).
+- **Volume Mixer Per-Aplikasi** (WASAPI `IAudioSessionManager2`) langsung dari bar.
+- **Drag-and-Drop Pin:** Seret file `.exe` atau `.lnk` langsung ke atas bar untuk menyematkan aplikasi.
+- **Smart Dodge Mode:** Otomatis mundur saat tertutup jendela maksimal & muncul kembali saat kursor menyentuh tepi layar.
+- **Tahan Game Fullscreen & `Win + D`:** Otomatis bersembunyi saat bermain game fullscreen dan tetap tampil sempurna di atas desktop saat menekan `Win + D`.
+- **Smart Battery Guardian:** Pengingat otomatis saat baterai ≤ 20% dan saat baru mencapai 100%.
+
+### 3. Interactive Wallpaper Dashboard (3 Halaman + Control Deck + Shortcuts)
+- **Halaman Home:** Jam digital besar, Cuaca live + prakiraan 3 hari, **Jadwal Sholat 5 Waktu (Kemenag RI)** + pengingat masuk waktu, **Kartu Musik SMTC** (sampul album, latar blur, seek bar interaktif, equalizer live, pindah sesi audio), serta 4 grafik sparkline (`CPU`, `RAM`, `NETWORK`, `STORAGE`).
+- **Halaman Planner:** Agenda harian (*Quick-Add*), **Focus Timer / Pomodoro**, dan **Catatan Cepat (Scratchpad)** tersimpan otomatis.
+- **Halaman System:** Telemetri lengkap 2×2 + tombol **Optimalkan RAM 1-Klik** aman tanpa menutup aplikasi.
+- **Control Deck (Sisi Kanan):** 6 tombol cepat yang bisa dikustomisasi klik kanan (`.exe`, Folder, URL, atau aksi sistem + 8 warna aksen).
+- **Rak `SHORTCUTS` (Bawah):** Sinkronisasi otomatis ikon Desktop tanpa panah biru + menu klik kanan (*Buka, Admin, Pin ke Dock, Explorer*).
+
+### 4. Command Palette (`Alt + Space`)
+Tekan **`Alt + Space`** dari aplikasi mana saja untuk:
+- Cari & jalankan aplikasi/file, pindah jendela aktif, kalkulator (`12*8.5`), konversi kurs (`100 usd to idr`), jam dunia (`time in tokyo`).
+- Perintah instan: `ram`, `sholat`, `mixer`, `catppuccin`, `warm paper`, `nord`, `cyber neon`, `dodge`, `catatan <isi>`, `tugas <isi>`, `volume 50`, `kecerahan 70`.
+
+---
+
+## Unduh & Instalasi
+
+### Opsi A — Installer Resmi (Disarankan)
+1. Unduh **`ZarkaShell-Setup-v1.0.0-x64.exe`** dari halaman Release.
+2. Jalankan file installer (tidak perlu hak Administrator / UAC).
+3. Selesai! ZarkaShell terpasang rapi di `%LOCALAPPDATA%\ZarkaShell`, terdaftar di **Windows Settings → Installed Apps**, lengkap dengan opsi **Uninstall** bersih.
+
+### Opsi B — Versi Portabel (Tanpa Instalasi)
+1. Unduh **`ZarkaShell-v1.0.0-Portable-x64.zip`**.
+2. Ekstrak ke folder mana saja, lalu jalankan **`ZarkaShell.exe`**.
+
+> **Catatan Windows SmartScreen:** Karena aplikasi indie open-source ini belum menggunakan sertifikat *code-signing* berbayar, Windows SmartScreen mungkin menampilkan peringatan *"Windows protected your PC"* pada klik pertama. Klik **More info → Run anyway** (atau verifikasi hash melalui `SHA256SUMS.txt` / kompilasi langsung dari source di bawah).
+
+---
+
+## Persyaratan Sistem
+- **OS:** Windows 10 (1903+) atau Windows 11 (64-bit / x64)
+- **Runtime:** .NET Framework 4.x (sudah terpasang bawaan di setiap Windows 10/11 — tanpa unduhan tambahan)
+- **RAM:** ~15–35 MB
+
+---
+
+## Keamanan & Privasi
+- Berjalan strictly sebagai **user biasa (`LeastPrivilege`)**, tanpa port terbuka, tanpa telemetri/analitik.
+- Filter privasi clipboard otomatis menghormati format Password Manager (`ExcludeClipboardContentFromMonitorProcessing` & `CanIncludeInClipboardHistory`) sehingga password tidak pernah tercatat di riwayat.
+- Konfigurasi disimpan secara atomik di `%APPDATA%\ZarkaShell\config.json` (mendukung Ekspor/Impor `.json` tervalidasi).
+- Komunikasi cuaca & jadwal sholat menggunakan **HTTPS + TLS 1.2** dengan timeout 8 detik.
+
+---
+
+## Build dari Source Code
+Cukup jalankan PowerShell di folder proyek (memakai `csc.exe` bawaan Windows, tanpa Visual Studio):
+
+```powershell
+# Compile ZarkaShell.exe saja
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+
+# Build paket rilis lengkap (Installer EXE + Portable ZIP + SHA256SUMS.txt)
+powershell -ExecutionPolicy Bypass -File .\package.ps1
+```
+
+---
+
+## Lisensi
+Dirilis di bawah lisensi **MIT** — © 2026 **Zarka Studio**.

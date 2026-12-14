@@ -1,0 +1,1089 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+
+namespace AuraBar
+{
+    public class GlassMenuItem
+    {
+        public string Glyph { get; set; }
+        public string Label { get; set; }
+        public bool IsDanger { get; set; }
+        public Action OnClick { get; set; }
+    }
+
+    // 1. Custom Dark-Glass Right-Click Context Menu (replaces legacy white WPF ContextMenu!)
+    public class DarkGlassMenuFlyout : GlassFlyoutBase
+    {
+        public DarkGlassMenuFlyout(AuraTheme theme, string headerTitle, List<GlassMenuItem> items) : base(theme, 215, 360)
+        {
+            RootBorder.Padding = new Thickness(8);
+            var stack = new StackPanel();
+
+            if (!string.IsNullOrEmpty(headerTitle))
+            {
+                var hdr = UiHelpers.CreateText(headerTitle, 11, theme.TextSecondary, FontWeights.SemiBold);
+                hdr.Margin = new Thickness(8, 2, 8, 6);
+                hdr.TextTrimming = TextTrimming.CharacterEllipsis;
+                stack.Children.Add(hdr);
+
+                stack.Children.Add(new Border
+                {
+                    Height = 1,
+                    Background = theme.Separator,
+                    Margin = new Thickness(4, 0, 4, 5)
+                });
+            }
+
+            foreach (var item in items)
+            {
+                var itCopy = item;
+                var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var fg = item.IsDanger ? AuraTheme.BrushFromHex("#FCA5A5") : theme.TextPrimary;
+                var ic = UiHelpers.CreateGlyph(item.Glyph ?? "\uE737", 12, item.IsDanger ? fg : theme.Accent);
+                ic.Margin = new Thickness(0, 0, 9, 0);
+                var lbl = UiHelpers.CreateText(item.Label, 12, fg, FontWeights.Medium);
+                row.Children.Add(ic);
+                row.Children.Add(lbl);
+
+                var btn = new Border
+                {
+                    Background = Brushes.Transparent,
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(9, 6, 9, 6),
+                    Margin = new Thickness(0, 1, 0, 1),
+                    Cursor = Cursors.Hand,
+                    Child = row
+                };
+                btn.MouseEnter += (s, e) => btn.Background = theme.PillHoverBg;
+                btn.MouseLeave += (s, e) => btn.Background = Brushes.Transparent;
+                btn.MouseLeftButtonUp += (s, e) =>
+                {
+                    Close();
+                    if (itCopy.OnClick != null) itCopy.OnClick();
+                };
+                stack.Children.Add(btn);
+            }
+
+            RootBorder.Child = stack;
+        }
+    }
+
+    // 2. Weather 3-Day Forecast & City Switcher Flyout
+    public class WeatherForecastFlyout : GlassFlyoutBase
+    {
+        public WeatherForecastFlyout(AuraTheme theme, AppConfig cfg, SystemMonitor monitor, Action<string> onToast, Action onWeatherChanged)
+            : base(theme, 315, 440)
+        {
+            var stack = new StackPanel();
+            var w = monitor.Weather ?? new WeatherInfo { TempC = "--", Condition = "Memuat...", City = "Lokal" };
+
+            // Top vibrant sky banner
+            var bannerGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            bannerGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#38BDF8"), 0.0));
+            bannerGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#1D4ED8"), 1.0));
+
+            var topDock = new DockPanel();
+            var tempBig = UiHelpers.CreateText(w.TempC, 30, Brushes.White, FontWeights.Bold);
+            tempBig.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(tempBig, Dock.Right);
+            topDock.Children.Add(tempBig);
+
+            var locStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            locStack.Children.Add(UiHelpers.CreateText(w.City, 15, Brushes.White, FontWeights.Bold));
+            locStack.Children.Add(UiHelpers.CreateText(w.Condition, 12, AuraTheme.BrushFromHex("#E0F2FE")));
+            if (!string.IsNullOrEmpty(w.HighLow))
+                locStack.Children.Add(UiHelpers.CreateText(w.HighLow, 10.5, AuraTheme.BrushFromHex("#BAE6FD")));
+            topDock.Children.Add(locStack);
+
+            stack.Children.Add(new Border
+            {
+                Background = bannerGrad,
+                CornerRadius = new CornerRadius(13),
+                Padding = new Thickness(13, 10, 13, 10),
+                Margin = new Thickness(0, 0, 0, 10),
+                Child = topDock
+            });
+
+            // Quick metrics (Feels Like, Humidity, Wind)
+            var statGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            statGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            statGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            statGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            statGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            statGrid.ColumnDefinitions.Add(new ColumnDefinition());
+
+            var m1 = CreateMiniMetric("Terasa", w.FeelsLikeC ?? w.TempC);
+            var m2 = CreateMiniMetric("Lembap", w.Humidity ?? "--");
+            var m3 = CreateMiniMetric("Angin", w.WindKmph ?? "--");
+            Grid.SetColumn(m1, 0); Grid.SetColumn(m2, 2); Grid.SetColumn(m3, 4);
+            statGrid.Children.Add(m1); statGrid.Children.Add(m2); statGrid.Children.Add(m3);
+            stack.Children.Add(statGrid);
+
+            // 3-Day Forecast
+            var fcTitle = UiHelpers.CreateText("Prakiraan 3 Hari", 11.5, theme.TextSecondary, FontWeights.SemiBold);
+            fcTitle.Margin = new Thickness(2, 0, 0, 6);
+            stack.Children.Add(fcTitle);
+
+            if (w.ForecastDays != null && w.ForecastDays.Count > 0)
+            {
+                foreach (var day in w.ForecastDays)
+                {
+                    var row = new DockPanel();
+                    var range = UiHelpers.CreateText(day.MinC + " / " + day.MaxC, 12, theme.TextPrimary, FontWeights.SemiBold);
+                    DockPanel.SetDock(range, Dock.Right);
+                    row.Children.Add(range);
+
+                    var dayName = UiHelpers.CreateText(day.DayLabel, 12, theme.TextPrimary, FontWeights.Medium);
+                    dayName.Width = 76;
+                    DockPanel.SetDock(dayName, Dock.Left);
+                    row.Children.Add(dayName);
+
+                    var cond = UiHelpers.CreateText(day.Condition, 11, theme.TextSecondary);
+                    cond.TextTrimming = TextTrimming.CharacterEllipsis;
+                    row.Children.Add(cond);
+
+                    stack.Children.Add(new Border
+                    {
+                        Background = theme.PillBg,
+                        CornerRadius = new CornerRadius(9),
+                        Padding = new Thickness(10, 6, 10, 6),
+                        Margin = new Thickness(0, 0, 0, 5),
+                        Child = row
+                    });
+                }
+            }
+            else
+            {
+                stack.Children.Add(UiHelpers.CreateText("Prakiraan sedang dimuat...", 11.5, theme.TextSecondary));
+            }
+
+            // Change city input
+            var cityGrid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+            cityGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            cityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            cityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var cityBox = new TextBox
+            {
+                Text = cfg.WeatherCity ?? "",
+                Background = theme.PillBg,
+                Foreground = theme.TextPrimary,
+                CaretBrush = theme.Accent,
+                BorderBrush = theme.BorderStroke,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 5, 8, 5),
+                FontSize = 12,
+                FontFamily = UiHelpers.UiFont,
+                ToolTip = "Ketik nama kota (kosongkan untuk otomatis)"
+            };
+            Action applyCity = () =>
+            {
+                cfg.WeatherCity = (cityBox.Text ?? "").Trim();
+                ConfigManager.Save(cfg);
+                monitor.RefreshWeatherIfNeeded(cfg.WeatherCity, true);
+                monitor.RefreshPrayerTimesIfNeeded(cfg.WeatherCity, true);
+                if (onToast != null) onToast("☁ Memperbarui cuaca & jadwal sholat" + (string.IsNullOrEmpty(cfg.WeatherCity) ? " (Otomatis)" : ": " + cfg.WeatherCity));
+                if (onWeatherChanged != null) onWeatherChanged();
+                Close();
+            };
+            cityBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) applyCity(); };
+            var setBtn = CreateActionButton("Ganti Kota", applyCity, true);
+
+            Grid.SetColumn(cityBox, 0);
+            Grid.SetColumn(setBtn, 2);
+            cityGrid.Children.Add(cityBox);
+            cityGrid.Children.Add(setBtn);
+            stack.Children.Add(cityGrid);
+
+            RootBorder.Child = stack;
+        }
+
+        private Border CreateMiniMetric(string label, string val)
+        {
+            var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            var l = UiHelpers.CreateText(label, 10, Theme.TextSecondary);
+            l.HorizontalAlignment = HorizontalAlignment.Center;
+            var v = UiHelpers.CreateText(val, 12.5, Theme.TextPrimary, FontWeights.SemiBold);
+            v.HorizontalAlignment = HorizontalAlignment.Center;
+            sp.Children.Add(l);
+            sp.Children.Add(v);
+            return new Border
+            {
+                Background = Theme.PillBg,
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(6, 6, 6, 6),
+                Child = sp
+            };
+        }
+    }
+
+    // 3. Clipboard History Flyout (Last 10 Copied Texts)
+    public class ClipboardHistoryFlyout : GlassFlyoutBase
+    {
+        private readonly List<string> _history;
+        private readonly Action<string> _onToast;
+        private readonly StackPanel _listPanel;
+
+        public ClipboardHistoryFlyout(AuraTheme theme, List<string> history, Action<string> onToast) : base(theme, 325, 430)
+        {
+            _history = history;
+            _onToast = onToast;
+
+            var stack = new StackPanel();
+            var topDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+
+            var clearBtn = CreateActionButton("Hapus Semua", () =>
+            {
+                _history.Clear();
+                RenderItems();
+                if (_onToast != null) _onToast("✓ Riwayat clipboard dikosongkan");
+            });
+            clearBtn.Padding = new Thickness(8, 3, 8, 3);
+            clearBtn.FontSize = 11;
+            DockPanel.SetDock(clearBtn, Dock.Right);
+            topDock.Children.Add(clearBtn);
+            topDock.Children.Add(UiHelpers.CreateText("Riwayat Clipboard (10 Terakhir)", 13, theme.TextPrimary, FontWeights.SemiBold));
+            stack.Children.Add(topDock);
+
+            _listPanel = new StackPanel();
+            var scroller = new SmoothScrollViewer
+            {
+                MaxHeight = 320,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = _listPanel
+            };
+            stack.Children.Add(scroller);
+
+            RootBorder.Child = stack;
+            RenderItems();
+        }
+
+        private void RenderItems()
+        {
+            _listPanel.Children.Clear();
+            if (_history.Count == 0)
+            {
+                _listPanel.Children.Add(UiHelpers.CreateText("Belum ada teks yang di-copy.\nSetiap kamu menekan Ctrl+C, teks otomatis masuk ke sini.", 11.5, Theme.TextSecondary));
+                return;
+            }
+
+            foreach (var clip in _history.ToArray())
+            {
+                string clipCopy = clip;
+                string preview = clip.Replace("\r", " ").Replace("\n", " ").Trim();
+                if (preview.Length > 95) preview = preview.Substring(0, 95) + "...";
+
+                var dock = new DockPanel();
+                var del = new TextBlock
+                {
+                    Text = "×",
+                    FontSize = 14,
+                    Foreground = Theme.TextSecondary,
+                    Cursor = Cursors.Hand,
+                    Margin = new Thickness(8, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                del.MouseLeftButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    _history.Remove(clipCopy);
+                    RenderItems();
+                };
+                DockPanel.SetDock(del, Dock.Right);
+                dock.Children.Add(del);
+
+                var txt = UiHelpers.CreateText(preview, 11.8, Theme.TextPrimary);
+                txt.TextWrapping = TextWrapping.Wrap;
+                dock.Children.Add(txt);
+
+                var card = new Border
+                {
+                    Background = Theme.PillBg,
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(9, 7, 9, 7),
+                    Margin = new Thickness(0, 0, 0, 5),
+                    Cursor = Cursors.Hand,
+                    ToolTip = "Klik untuk salin ulang ke Clipboard",
+                    Child = dock
+                };
+                card.MouseEnter += (s, e) => card.Background = Theme.PillHoverBg;
+                card.MouseLeave += (s, e) => card.Background = Theme.PillBg;
+                card.MouseLeftButtonUp += (s, e) =>
+                {
+                    try { Clipboard.SetText(clipCopy); } catch { }
+                    if (_onToast != null) _onToast("📋 Disalin ulang ke Clipboard!");
+                    Close();
+                };
+                _listPanel.Children.Add(card);
+            }
+        }
+    }
+
+    // 4. Dedicated Pomodoro & Stopwatch Focus Flyout
+    public class TimerFocusFlyout : GlassFlyoutBase
+    {
+        private readonly DispatcherTimer _uiTimer;
+
+        public TimerFocusFlyout(
+            AuraTheme theme,
+            Func<string> getFormattedTime,
+            Func<bool> getIsRunning,
+            Func<bool> getIsStopwatch,
+            Action<int, bool> onSetPreset,
+            Action onToggleRun,
+            Action onReset,
+            Action<bool> onSwitchMode) : base(theme, 290, 320)
+        {
+            var stack = new StackPanel();
+
+            // Mode switcher tabs (Pomodoro / Stopwatch)
+            var modeGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            modeGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            modeGrid.ColumnDefinitions.Add(new ColumnDefinition());
+
+            var pomoTab = CreateActionButton("Pomodoro", () => { onSwitchMode(false); Close(); }, !getIsStopwatch());
+            var swTab = CreateActionButton("Stopwatch", () => { onSwitchMode(true); Close(); }, getIsStopwatch());
+            Grid.SetColumn(pomoTab, 0);
+            Grid.SetColumn(swTab, 2);
+            modeGrid.Children.Add(pomoTab);
+            modeGrid.Children.Add(swTab);
+            stack.Children.Add(modeGrid);
+
+            // Big live readout
+            var bigTime = UiHelpers.CreateText(getFormattedTime(), 36, theme.TextPrimary, FontWeights.Bold);
+            bigTime.HorizontalAlignment = HorizontalAlignment.Center;
+            bigTime.Margin = new Thickness(0, 4, 0, 12);
+            stack.Children.Add(bigTime);
+
+            // Presets row (when in Pomodoro mode)
+            if (!getIsStopwatch())
+            {
+                var pGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+                for (int i = 0; i < 4; i++)
+                {
+                    if (i > 0) pGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+                    pGrid.ColumnDefinitions.Add(new ColumnDefinition());
+                }
+                int[] mins = { 5, 15, 25, 45 };
+                string[] lbls = { "5m", "15m", "25m", "45m" };
+                for (int i = 0; i < 4; i++)
+                {
+                    int mCopy = mins[i];
+                    var b = CreateActionButton(lbls[i], () =>
+                    {
+                        onSetPreset(mCopy * 60, mCopy == 5);
+                        bigTime.Text = getFormattedTime();
+                    });
+                    Grid.SetColumn(b, i * 2);
+                    pGrid.Children.Add(b);
+                }
+                stack.Children.Add(pGrid);
+            }
+
+            // Start/Pause & Reset buttons
+            var ctrlGrid = new Grid();
+            ctrlGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            ctrlGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            ctrlGrid.ColumnDefinitions.Add(new ColumnDefinition());
+
+            Button startBtn = null;
+            startBtn = CreateActionButton(getIsRunning() ? "Jeda" : "Mulai", () =>
+            {
+                onToggleRun();
+                startBtn.Content = getIsRunning() ? "Jeda" : "Mulai";
+                bigTime.Text = getFormattedTime();
+            }, true);
+            var resetBtn = CreateActionButton("Reset", () =>
+            {
+                onReset();
+                startBtn.Content = getIsRunning() ? "Jeda" : "Mulai";
+                bigTime.Text = getFormattedTime();
+            });
+            Grid.SetColumn(startBtn, 0);
+            Grid.SetColumn(resetBtn, 2);
+            ctrlGrid.Children.Add(startBtn);
+            ctrlGrid.Children.Add(resetBtn);
+            stack.Children.Add(ctrlGrid);
+
+            RootBorder.Child = stack;
+
+            _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _uiTimer.Tick += (s, e) => { bigTime.Text = getFormattedTime(); };
+            _uiTimer.Start();
+            Closed += (s, e) => _uiTimer.Stop();
+        }
+    }
+
+    // 5. Sleek Non-Activating Glass Hover Preview Card (replaces default pale Windows ToolTip!)
+    public class HoverPreviewPopup : Window
+    {
+        private readonly Border _card;
+        private readonly StackPanel _contentStack;
+
+        public HoverPreviewPopup()
+        {
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+            Topmost = true;
+            IsHitTestVisible = false;
+            SizeToContent = SizeToContent.WidthAndHeight;
+            MaxWidth = 270;
+            Background = Brushes.Transparent;
+            FontFamily = UiHelpers.UiFont;
+
+            _contentStack = new StackPanel();
+            _card = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(11, 7, 11, 7),
+                Margin = new Thickness(10),
+                Child = _contentStack,
+                Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = 0.42, Color = Colors.Black }
+            };
+            Content = _card;
+
+            SourceInitialized += (s, e) =>
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                int ex = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
+                ex |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
+                NativeMethods.SetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE, ex);
+            };
+        }
+
+        public void ShowPreview(AuraTheme theme, string title, string badgeText, List<string> subLines, double anchorCenterX, Window barWindow, bool barAtTop)
+        {
+            _card.Background = theme.FlyoutTint;
+            _card.BorderBrush = theme.BorderStroke;
+            _contentStack.Children.Clear();
+
+            var topRow = new DockPanel();
+            if (!string.IsNullOrEmpty(badgeText))
+            {
+                var badge = new Border
+                {
+                    Background = theme.AccentSoft,
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(8, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = UiHelpers.CreateText(badgeText, 9.5, theme.Accent, FontWeights.SemiBold)
+                };
+                DockPanel.SetDock(badge, Dock.Right);
+                topRow.Children.Add(badge);
+            }
+            var t = UiHelpers.CreateText(title, 12, theme.TextPrimary, FontWeights.SemiBold);
+            t.TextTrimming = TextTrimming.CharacterEllipsis;
+            topRow.Children.Add(t);
+            _contentStack.Children.Add(topRow);
+
+            if (subLines != null && subLines.Count > 0)
+            {
+                foreach (var line in subLines.Take(3))
+                {
+                    var s = UiHelpers.CreateText(line, 10.5, theme.TextSecondary);
+                    s.TextTrimming = TextTrimming.CharacterEllipsis;
+                    s.Margin = new Thickness(0, 2, 0, 0);
+                    _contentStack.Children.Add(s);
+                }
+            }
+
+            if (!IsVisible) Show();
+            UpdateLayout();
+
+            double sw = SystemParameters.PrimaryScreenWidth;
+            double left = anchorCenterX - (ActualWidth / 2.0);
+            if (left < 4) left = 4;
+            if (left + ActualWidth > sw - 4) left = sw - ActualWidth - 4;
+            Left = left;
+
+            if (barAtTop)
+                Top = barWindow.Top + barWindow.ActualHeight - 8;
+            else
+                Top = Math.Max(4, barWindow.Top + 6 - ActualHeight);
+        }
+
+        public void HidePreview()
+        {
+            if (IsVisible) Hide();
+        }
+    }
+
+    // 6. Per-App Volume Mixer Flyout (EarTrumpet / PhoneBox style: Master + every active app!)
+    public class VolumeMixerFlyout : GlassFlyoutBase
+    {
+        private readonly Action _onVolumeChanged;
+
+        public VolumeMixerFlyout(AuraTheme theme, Action onVolumeChanged) : base(theme, 326, 470)
+        {
+            _onVolumeChanged = onVolumeChanged;
+            BuildContent();
+        }
+
+        private void BuildContent()
+        {
+            var outer = new StackPanel();
+
+            // Header
+            var hdr = new DockPanel { Margin = new Thickness(2, 0, 2, 10) };
+            var refreshBtn = UiHelpers.CreateIconButton(Theme, "\uE72C", 11, "Segarkan daftar aplikasi", BuildContent);
+            var closeBtn = UiHelpers.CreateIconButton(Theme, "\uE711", 11, "Tutup (Esc)", () => Close());
+            DockPanel.SetDock(closeBtn, Dock.Right);
+            DockPanel.SetDock(refreshBtn, Dock.Right);
+            hdr.Children.Add(closeBtn);
+            hdr.Children.Add(refreshBtn);
+
+            var titleStack = new StackPanel();
+            titleStack.Children.Add(UiHelpers.CreateText("Volume Mixer", 14, Theme.TextPrimary, FontWeights.SemiBold));
+            titleStack.Children.Add(UiHelpers.CreateText("Atur volume Master & per aplikasi", 10.5, Theme.TextSecondary));
+            hdr.Children.Add(titleStack);
+            outer.Children.Add(hdr);
+            outer.Children.Add(new Border { Height = 1, Background = Theme.Separator, Margin = new Thickness(0, 0, 0, 10) });
+
+            // Master Volume card
+            bool masterMuted = AudioController.IsMuted();
+            int masterVol = AudioController.GetVolumePercent();
+            outer.Children.Add(BuildVolumeRow(
+                "Master Speakers",
+                null,
+                "\uE767",
+                masterVol,
+                masterMuted,
+                true,
+                true,
+                v => { AudioController.SetVolumePercent(v); if (_onVolumeChanged != null) _onVolumeChanged(); },
+                () => { AudioController.ToggleMute(); if (_onVolumeChanged != null) _onVolumeChanged(); BuildContent(); }));
+
+            // Per-App sessions list
+            var sessions = AudioController.GetActiveAppSessions();
+            var secHdr = UiHelpers.CreateText("APLIKASI AKTIF (" + sessions.Count + ")", 10, Theme.Accent, FontWeights.Bold);
+            secHdr.Margin = new Thickness(2, 10, 0, 6);
+            outer.Children.Add(secHdr);
+
+            var listPanel = new StackPanel { Margin = new Thickness(0, 0, 4, 2) };
+            if (sessions.Count == 0)
+            {
+                listPanel.Children.Add(UiHelpers.CreateText("Belum ada aplikasi yang memutar suara.", 11.5, Theme.TextSecondary));
+            }
+            else
+            {
+                foreach (var s in sessions)
+                {
+                    var ses = s;
+                    listPanel.Children.Add(BuildVolumeRow(
+                        ses.DisplayName,
+                        ses.Icon,
+                        ses.IsSystemSounds ? "\uE7F3" : "\uE737",
+                        ses.VolumePercent,
+                        ses.IsMuted,
+                        ses.IsActive,
+                        false,
+                        v => AudioController.SetAppVolumePercent(ses.AppKey, v),
+                        () => { AudioController.ToggleAppMute(ses.AppKey); BuildContent(); }));
+                }
+            }
+
+            var scroller = new SmoothScrollViewer { MaxHeight = 290, Content = listPanel };
+            outer.Children.Add(scroller);
+
+            // Footer button: open Windows Sound Settings
+            var footerBtn = CreateActionButton("Pengaturan Suara Windows", () =>
+            {
+                Close();
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:apps-volume") { UseShellExecute = true }); } catch { }
+            });
+            footerBtn.Margin = new Thickness(0, 8, 0, 0);
+            outer.Children.Add(footerBtn);
+
+            RootBorder.Child = outer;
+        }
+
+        private UIElement BuildVolumeRow(
+            string name,
+            ImageSource icon,
+            string fallbackGlyph,
+            int volumePct,
+            bool isMuted,
+            bool isActive,
+            bool isMaster,
+            Action<int> onSetVolume,
+            Action onToggleMute)
+        {
+            var stack = new StackPanel();
+            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+
+            var pctTb = UiHelpers.CreateText(isMuted ? "Mute" : (volumePct + "%"), 11.5, isMuted ? AuraTheme.BrushFromHex("#F87171") : Theme.TextPrimary, FontWeights.SemiBold);
+            pctTb.Width = 38;
+            pctTb.TextAlignment = TextAlignment.Right;
+            DockPanel.SetDock(pctTb, Dock.Right);
+            top.Children.Add(pctTb);
+
+            var muteGlyph = UiHelpers.CreateGlyph(isMuted || volumePct == 0 ? "\uE74F" : (volumePct < 45 ? "\uE993" : "\uE767"), 12.5, isMuted ? AuraTheme.BrushFromHex("#F87171") : Theme.Accent);
+            muteGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+            var muteBtn = new Border
+            {
+                Width = 24,
+                Height = 24,
+                CornerRadius = new CornerRadius(12),
+                Background = Brushes.Transparent,
+                Margin = new Thickness(0, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = isMuted ? "Bunyikan" : "Bisukan",
+                Child = new Grid { Children = { muteGlyph } }
+            };
+            muteBtn.MouseEnter += (s, e) => muteBtn.Background = Theme.PillHoverBg;
+            muteBtn.MouseLeave += (s, e) => muteBtn.Background = Brushes.Transparent;
+            muteBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (onToggleMute != null) onToggleMute(); };
+            DockPanel.SetDock(muteBtn, Dock.Right);
+            top.Children.Add(muteBtn);
+
+            var nameRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (icon != null)
+            {
+                var img = new Image { Source = icon, Width = 18, Height = 18, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                nameRow.Children.Add(img);
+            }
+            else
+            {
+                var g = UiHelpers.CreateGlyph(fallbackGlyph, 14, isMaster ? Theme.Accent : Theme.TextSecondary);
+                g.Margin = new Thickness(0, 0, 8, 0);
+                nameRow.Children.Add(g);
+            }
+            var lbl = UiHelpers.CreateText(name, isMaster ? 12.5 : 12, Theme.TextPrimary, isMaster ? FontWeights.SemiBold : FontWeights.Medium);
+            lbl.TextTrimming = TextTrimming.CharacterEllipsis;
+            lbl.MaxWidth = 165;
+            nameRow.Children.Add(lbl);
+
+            if (isActive && !isMaster)
+            {
+                nameRow.Children.Add(new Ellipse
+                {
+                    Width = 6,
+                    Height = 6,
+                    Fill = AuraTheme.BrushFromHex("#34D399"),
+                    Margin = new Thickness(6, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "Sedang bersuara"
+                });
+            }
+            top.Children.Add(nameRow);
+            stack.Children.Add(top);
+
+            var slider = new Slider
+            {
+                Minimum = 0,
+                Maximum = 100,
+                Value = isMuted ? 0 : volumePct,
+                SmallChange = 2,
+                LargeChange = 10
+            };
+            slider.ValueChanged += (s, e) =>
+            {
+                int v = (int)Math.Round(e.NewValue);
+                pctTb.Text = v + "%";
+                pctTb.Foreground = Theme.TextPrimary;
+                muteGlyph.Text = v == 0 ? "\uE74F" : (v < 45 ? "\uE993" : "\uE767");
+                muteGlyph.Foreground = Theme.Accent;
+                if (onSetVolume != null) onSetVolume(v);
+            };
+            stack.Children.Add(slider);
+
+            return new Border
+            {
+                Background = isMaster ? Theme.AccentSoft : Theme.PillBg,
+                BorderBrush = isMaster ? Theme.Accent : (Theme.IsDark ? AuraTheme.BrushFromHex("#16FFFFFF") : AuraTheme.BrushFromHex("#30FFFFFF")),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(10, 8, 10, 7),
+                Margin = new Thickness(0, 0, 0, 6),
+                Child = stack
+            };
+        }
+    }
+
+    // 7. Control Deck Tile Glass Customizer Flyout (Label, .exe / Folder / URL / Built-in Action, Accent Color)
+    public class DeckTileConfigFlyout : GlassFlyoutBase
+    {
+        public DeckTileConfigFlyout(AuraTheme theme, DeckShortcutItem item, int slotNumber, Action onSave, Action onResetAll)
+            : base(theme, 320, 500)
+        {
+            var stack = new StackPanel();
+
+            // Header
+            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var closeBtn = UiHelpers.CreateIconButton(theme, "\uE711", 11, "Tutup (Esc)", () => Close());
+            DockPanel.SetDock(closeBtn, Dock.Right);
+            header.Children.Add(closeBtn);
+            var titles = new StackPanel();
+            titles.Children.Add(UiHelpers.CreateText("Kustomisasi Tombol #" + slotNumber, 13.5, theme.TextPrimary, FontWeights.SemiBold));
+            titles.Children.Add(UiHelpers.CreateText("Pilih aplikasi, folder, URL, atau aksi sistem", 10.5, theme.TextSecondary));
+            header.Children.Add(titles);
+            stack.Children.Add(header);
+
+            // Label input
+            stack.Children.Add(MakeFieldLabel(theme, "Label Tombol"));
+            var labelBox = MakeGlassTextBox(theme, item.Label ?? "");
+            labelBox.Margin = new Thickness(0, 0, 0, 8);
+            stack.Children.Add(labelBox);
+
+            // Target input
+            stack.Children.Add(MakeFieldLabel(theme, "Target (.exe, Folder, https://..., atau aksi)"));
+            var targetBox = MakeGlassTextBox(theme, item.Target ?? "");
+            targetBox.Margin = new Thickness(0, 0, 0, 6);
+            stack.Children.Add(targetBox);
+
+            string selectedGlyph = string.IsNullOrEmpty(item.Glyph) ? "\uE737" : item.Glyph;
+            string selectedHex = string.IsNullOrEmpty(item.AccentHex) ? "#60A5FA" : item.AccentHex;
+
+            // Browse App / Folder buttons
+            var browseGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            browseGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            browseGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            browseGrid.ColumnDefinitions.Add(new ColumnDefinition());
+
+            var pickExeBtn = CreateActionButton("Pilih Aplikasi…", () =>
+            {
+                SuspendAutoClose = true;
+                try
+                {
+                    var dlg = new Microsoft.Win32.OpenFileDialog
+                    {
+                        Title = "Pilih Aplikasi (.exe / .lnk)",
+                        Filter = "Aplikasi (*.exe;*.lnk)|*.exe;*.lnk|Semua File (*.*)|*.*"
+                    };
+                    if (dlg.ShowDialog() == true)
+                    {
+                        targetBox.Text = dlg.FileName;
+                        if (string.IsNullOrWhiteSpace(labelBox.Text) || IsBuiltinLabel(labelBox.Text))
+                            labelBox.Text = System.IO.Path.GetFileNameWithoutExtension(dlg.FileName);
+                        selectedGlyph = "\uE737";
+                    }
+                }
+                finally
+                {
+                    SuspendAutoClose = false;
+                    Activate();
+                }
+            });
+            var pickDirBtn = CreateActionButton("Pilih Folder…", () =>
+            {
+                SuspendAutoClose = true;
+                try
+                {
+                    using (var dlg = new System.Windows.Forms.FolderBrowserDialog { Description = "Pilih Folder untuk Tombol Control Deck" })
+                    {
+                        if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath))
+                        {
+                            targetBox.Text = dlg.SelectedPath;
+                            string leaf = System.IO.Path.GetFileName(dlg.SelectedPath.TrimEnd('\\', '/'));
+                            labelBox.Text = string.IsNullOrEmpty(leaf) ? dlg.SelectedPath : leaf;
+                            selectedGlyph = "\uE8B7";
+                        }
+                    }
+                }
+                finally
+                {
+                    SuspendAutoClose = false;
+                    Activate();
+                }
+            });
+            Grid.SetColumn(pickExeBtn, 0);
+            Grid.SetColumn(pickDirBtn, 2);
+            browseGrid.Children.Add(pickExeBtn);
+            browseGrid.Children.Add(pickDirBtn);
+            stack.Children.Add(browseGrid);
+
+            // Built-in quick actions (2x3 pills)
+            stack.Children.Add(MakeFieldLabel(theme, "Aksi Cepat Sistem"));
+            var presetGrid = new Grid { Margin = new Thickness(0, 2, 0, 10) };
+            presetGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+            presetGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+            presetGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            presetGrid.RowDefinitions.Add(new RowDefinition());
+            presetGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(5) });
+            presetGrid.RowDefinitions.Add(new RowDefinition());
+
+            string[,] builtins = {
+                { "Unduhan",  "downloads", "\uE896" },
+                { "Browser",  "browser",   "\uE774" },
+                { "Terminal", "terminal",  "\uE756" },
+                { "Cuplik",   "snip",      "\uE722" },
+                { "Setelan",  "settings",  "\uE713" },
+                { "Kunci",    "lock",      "\uE72E" }
+            };
+            for (int i = 0; i < 6; i++)
+            {
+                string bLbl = builtins[i, 0];
+                string bTgt = builtins[i, 1];
+                string bGlp = builtins[i, 2];
+                var b = CreateActionButton(bLbl, () =>
+                {
+                    labelBox.Text = bLbl;
+                    targetBox.Text = bTgt;
+                    selectedGlyph = bGlp;
+                });
+                b.FontSize = 11;
+                b.Padding = new Thickness(6, 5, 6, 5);
+                Grid.SetRow(b, (i / 3) * 2);
+                Grid.SetColumn(b, (i % 3) * 2);
+                presetGrid.Children.Add(b);
+            }
+            stack.Children.Add(presetGrid);
+
+            // Accent color picker (8 glowing colors)
+            stack.Children.Add(MakeFieldLabel(theme, "Warna Aksen"));
+            var colorWrap = new WrapPanel { Margin = new Thickness(0, 2, 0, 14) };
+            string[] colors = { "#F59E0B", "#38BDF8", "#34D399", "#EC4899", "#A78BFA", "#60A5FA", "#F97316", "#2DD4BF" };
+            var dots = new List<Tuple<string, Border>>();
+            Action refreshDots = () =>
+            {
+                foreach (var d in dots)
+                    d.Item2.BorderBrush = string.Equals(d.Item1, selectedHex, StringComparison.OrdinalIgnoreCase) ? Brushes.White : Brushes.Transparent;
+            };
+            foreach (var hex in colors)
+            {
+                string hCopy = hex;
+                var dot = new Border
+                {
+                    Width = 24,
+                    Height = 24,
+                    CornerRadius = new CornerRadius(12),
+                    Background = AuraTheme.BrushFromHex(hCopy),
+                    BorderThickness = new Thickness(2),
+                    Margin = new Thickness(0, 0, 8, 0),
+                    Cursor = Cursors.Hand
+                };
+                dot.MouseLeftButtonUp += (s, e) => { selectedHex = hCopy; refreshDots(); };
+                dots.Add(Tuple.Create(hCopy, dot));
+                colorWrap.Children.Add(dot);
+            }
+            refreshDots();
+            stack.Children.Add(colorWrap);
+
+            // Footer: Reset Default | Simpan
+            var footer = new Grid();
+            footer.ColumnDefinitions.Add(new ColumnDefinition());
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition());
+
+            var resetBtn = CreateActionButton("Reset 6 Tombol", () =>
+            {
+                Close();
+                if (onResetAll != null) onResetAll();
+            });
+            var saveBtn = CreateActionButton("Simpan", () =>
+            {
+                string newLbl = (labelBox.Text ?? "").Trim();
+                string newTgt = (targetBox.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(newTgt)) return;
+                if (string.IsNullOrEmpty(newLbl)) newLbl = "Shortcut";
+
+                if (newTgt.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    newTgt.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                    newTgt.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (newTgt.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) newTgt = "https://" + newTgt;
+                    selectedGlyph = "\uE774";
+                }
+                else if (System.IO.Directory.Exists(newTgt))
+                {
+                    selectedGlyph = "\uE8B7";
+                }
+
+                if (!ConfigManager.IsSafeLocalOrWebTarget(newTgt))
+                {
+                    targetBox.BorderBrush = AuraTheme.BrushFromHex("#F87171");
+                    targetBox.ToolTip = "Target ditolak: hanya mendukung file/folder lokal, https://, atau aksi sistem.";
+                    return;
+                }
+
+                item.Label = newLbl;
+                item.Target = newTgt;
+                item.Glyph = selectedGlyph;
+                item.AccentHex = selectedHex;
+                Close();
+                if (onSave != null) onSave();
+            }, true);
+            Grid.SetColumn(resetBtn, 0);
+            Grid.SetColumn(saveBtn, 2);
+            footer.Children.Add(resetBtn);
+            footer.Children.Add(saveBtn);
+            stack.Children.Add(footer);
+
+            RootBorder.Child = stack;
+        }
+
+        private static bool IsBuiltinLabel(string s)
+        {
+            string[] names = { "Unduhan", "Browser", "Terminal", "Cuplik", "Setelan", "Kunci" };
+            return names.Any(n => string.Equals(n, s.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static TextBlock MakeFieldLabel(AuraTheme theme, string text)
+        {
+            var tb = UiHelpers.CreateText(text, 11, theme.TextSecondary, FontWeights.SemiBold);
+            tb.Margin = new Thickness(2, 0, 0, 4);
+            return tb;
+        }
+
+        private static TextBox MakeGlassTextBox(AuraTheme theme, string initial)
+        {
+            return new TextBox
+            {
+                Text = initial,
+                Background = theme.PillBg,
+                Foreground = theme.TextPrimary,
+                CaretBrush = theme.Accent,
+                BorderBrush = theme.Separator,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(9, 6, 9, 6),
+                FontFamily = UiHelpers.UiFont,
+                FontSize = 12
+            };
+        }
+    }
+
+    // 8. Jadwal Sholat 5 Waktu (Kemenag RI) Glass Flyout
+    public class PrayerTimesFlyout : GlassFlyoutBase
+    {
+        public PrayerTimesFlyout(AuraTheme theme, SystemMonitor monitor, AppConfig cfg, Action onRefresh)
+            : base(theme, 296, 400)
+        {
+            var stack = new StackPanel();
+            var pt = monitor.PrayerTimes;
+
+            // Emerald-Teal Banner
+            var bannerGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            bannerGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#10B981"), 0.0));
+            bannerGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#0F766E"), 1.0));
+            bannerGrad.Freeze();
+
+            var topDock = new DockPanel();
+            var closeBtn = UiHelpers.CreateIconButton(theme, "\uE711", 10.5, "Tutup (Esc)", () => Close());
+            closeBtn.Background = AuraTheme.BrushFromHex("#28FFFFFF");
+            DockPanel.SetDock(closeBtn, Dock.Right);
+            topDock.Children.Add(closeBtn);
+
+            var titleStack = new StackPanel();
+            string city = (pt != null && !string.IsNullOrEmpty(pt.City)) ? pt.City : (string.IsNullOrWhiteSpace(cfg.WeatherCity) ? "Lokal" : cfg.WeatherCity);
+            titleStack.Children.Add(UiHelpers.CreateText("Jadwal Sholat · " + city, 14, Brushes.White, FontWeights.Bold));
+            string nextSum = (pt != null && pt.Loaded) ? pt.GetNextPrayerSummary() : "Memuat jadwal Kemenag RI...";
+            titleStack.Children.Add(UiHelpers.CreateText("Kemenag RI · " + nextSum, 11, AuraTheme.BrushFromHex("#D1FAE5")));
+            topDock.Children.Add(titleStack);
+
+            stack.Children.Add(new Border
+            {
+                Background = bannerGrad,
+                CornerRadius = new CornerRadius(13),
+                Padding = new Thickness(13, 10, 11, 10),
+                Margin = new Thickness(0, 0, 0, 10),
+                Child = topDock
+            });
+
+            if (pt != null && pt.Loaded && pt.Timings != null && pt.Timings.Count > 0)
+            {
+                var now = DateTime.Now.TimeOfDay;
+                string[] order = { "Subuh", "Dzuhur", "Ashar", "Maghrib", "Isya" };
+                string nextName = null;
+                foreach (var n in order)
+                {
+                    TimeSpan t;
+                    if (pt.Timings.TryGetValue(n, out t) && t > now) { nextName = n; break; }
+                }
+
+                foreach (var name in order)
+                {
+                    TimeSpan t;
+                    if (!pt.Timings.TryGetValue(name, out t)) continue;
+                    bool isNext = (name == nextName);
+                    bool passed = (t <= now);
+
+                    var row = new DockPanel();
+                    var timeTb = UiHelpers.CreateText(string.Format("{0:00}:{1:00}", t.Hours, t.Minutes), 13.5,
+                        isNext ? AuraTheme.BrushFromHex("#34D399") : (passed ? theme.TextSecondary : theme.TextPrimary),
+                        isNext ? FontWeights.Bold : FontWeights.SemiBold);
+                    DockPanel.SetDock(timeTb, Dock.Right);
+                    row.Children.Add(timeTb);
+
+                    var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    left.Children.Add(new Ellipse
+                    {
+                        Width = 7,
+                        Height = 7,
+                        Fill = isNext ? AuraTheme.BrushFromHex("#34D399") : (passed ? theme.Separator : theme.Accent),
+                        Margin = new Thickness(0, 0, 9, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    left.Children.Add(UiHelpers.CreateText(name, 12.5,
+                        isNext ? theme.TextPrimary : (passed ? theme.TextSecondary : theme.TextPrimary),
+                        isNext ? FontWeights.SemiBold : FontWeights.Medium));
+
+                    if (isNext)
+                    {
+                        var diff = t - now;
+                        string rem = diff.TotalHours >= 1
+                            ? string.Format("{0}j {1}m", (int)diff.TotalHours, diff.Minutes)
+                            : string.Format("{0}m", Math.Max(1, (int)Math.Ceiling(diff.TotalMinutes)));
+                        left.Children.Add(new Border
+                        {
+                            Background = AuraTheme.BrushFromHex("#2434D399"),
+                            CornerRadius = new CornerRadius(6),
+                            Padding = new Thickness(6, 1.5, 6, 1.5),
+                            Margin = new Thickness(8, 0, 0, 0),
+                            Child = UiHelpers.CreateText("Berikutnya · " + rem, 9.8, AuraTheme.BrushFromHex("#6EE7B7"), FontWeights.SemiBold)
+                        });
+                    }
+                    row.Children.Add(left);
+
+                    stack.Children.Add(new Border
+                    {
+                        Background = isNext ? AuraTheme.BrushFromHex("#1834D399") : theme.PillBg,
+                        BorderBrush = isNext ? AuraTheme.BrushFromHex("#8834D399") : Brushes.Transparent,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(11, 8, 11, 8),
+                        Margin = new Thickness(0, 0, 0, 5),
+                        Opacity = passed ? 0.68 : 1.0,
+                        Child = row
+                    });
+                }
+            }
+            else
+            {
+                var empty = UiHelpers.CreateText("Jadwal sholat belum dimuat. Pastikan koneksi internet aktif lalu klik Muat Ulang.", 11.5, theme.TextSecondary);
+                empty.TextWrapping = TextWrapping.Wrap;
+                empty.Margin = new Thickness(4, 6, 4, 10);
+                stack.Children.Add(empty);
+            }
+
+            var refreshBtn = CreateActionButton("Muat Ulang Jadwal", () =>
+            {
+                monitor.RefreshPrayerTimesIfNeeded(cfg.WeatherCity, true);
+                if (onRefresh != null) onRefresh();
+                Close();
+            });
+            refreshBtn.Margin = new Thickness(0, 6, 0, 0);
+            stack.Children.Add(refreshBtn);
+
+            RootBorder.Child = stack;
+        }
+    }
+}

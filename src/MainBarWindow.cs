@@ -1,0 +1,2812 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace AuraBar
+{
+    internal class DockIconSlot
+    {
+        public Border Wrapper;
+        public ScaleTransform Scale;
+        public TranslateTransform Translate;
+        public double TargetScale = 1.0;
+        public double TargetLift = 0.0;
+        public string PreviewTitle;
+        public string PreviewBadge;
+        public List<string> PreviewLines;
+        public IntPtr TargetWindowHwnd;
+        public List<WindowInfo> TargetWindows;
+        public ImageSource PreviewIcon;
+    }
+
+    public class MainBarWindow : Window
+    {
+        private AppConfig _cfg;
+        private AuraTheme _theme;
+        private readonly SystemMonitor _monitor = new SystemMonitor();
+        private readonly DispatcherTimer _fastTimer;
+        private readonly DispatcherTimer _metricsTimer;
+        private readonly DispatcherTimer _eqTimer;
+
+        private Border _dockShadowBackdrop;
+        private Border _dockBorder;
+        private Image _frostImage;
+        private Border _tintLayer;
+        private Border _sheenLine;
+        private string _lastRefractSig = "";
+        private bool _waveAnimating;
+        private DispatcherTimer _previewDelayTimer;
+        private Action _pendingPreviewAction;
+        private Border _toastPill;
+        private TextBlock _toastText;
+        private DispatcherTimer _toastTimer;
+
+        private StackPanel _centerDockHost;
+        private StackPanel _dockAppsPanel;
+        private readonly List<DockIconSlot> _dockSlots = new List<DockIconSlot>();
+        private DockIconSlot _startSlot;
+        private DockIconSlot _taskViewSlot;
+        private HoverPreviewPopup _hoverPreview;
+        private WindowPreviewPopup _livePreview;
+        private DesktopWidgetWindow _desktopWidget;
+        private string _lastWallpaperSig = "";
+
+        // Inline Speakers Volume Widget
+        private TextBlock _volPctText;
+        private Border _volFillBar;
+        private Border _volTrackBar;
+        private TextBlock _volGlyph;
+        private bool _draggingVol;
+
+        // Quick Toggles, Volume Mixer & Clipboard
+        private Border _wifiCircle;
+        private TextBlock _wifiGlyph;
+        private Border _volMixerCircle;
+        private TextBlock _volMixerGlyph;
+        private Border _togglesCircle;
+        private Border _clipCircle;
+        private readonly List<string> _clipboardHistory = new List<string>();
+
+        // Rich 2-Line Clock
+        private TextBlock _clockMainText;
+        private TextBlock _clockSecText;
+        private TextBlock _clockDateText;
+
+        // Dual-Bar CPU & RAM + Battery Widget
+        private Border _statsPill;
+        private Border _cpuFill;
+        private TextBlock _cpuPctText;
+        private Border _ramFill;
+        private TextBlock _ramPctText;
+        private TextBlock _batPctText;
+        private TextBlock _batGlyph;
+
+        // Vibrant Weather Card
+        private Border _weatherCard;
+        private TextBlock _weatherCondTb;
+        private TextBlock _weatherCityTb;
+        private TextBlock _weatherTempTb;
+
+        // Vibrant Media / Focus Card (with Real Cover Art + Adaptive Color + Animated Mini Equalizer!)
+        private Border _mediaCard;
+        private Border _mediaThumbWrap;
+        private Image _mediaThumbImg;
+        private TextBlock _mediaTitleTb;
+        private TextBlock _mediaSubTb;
+        private TextBlock _playPauseGlyph;
+        private Border _prevMediaBtn;
+        private StackPanel _eqStack;
+        private Border[] _eqBars;
+        private readonly Random _eqRng = new Random();
+        private bool _mediaCurrentlyPlaying;
+        private Color? _lastMediaBgColor;
+
+        // System Tray Peek state
+        private bool _peekingTray;
+        private DispatcherTimer _peekTimer;
+        private Border _trayPeekBtn;
+        private int _screenTimeSaveCounter;
+        private int _metricsTickCount;
+        private string _lastNotifiedPrayerKey = "";
+        private int _lastBatteryPct = -1;
+        private bool _lowBatWarned;
+        private bool _fullBatWarned;
+        private int _lastNativeTrayPx = -1;
+
+        // Pomodoro & Stopwatch state
+        private bool _timerRunning;
+        private bool _isStopwatchMode;
+        private bool _pomoBreakMode;
+        private int _pomoSeconds = 25 * 60;
+        private int _stopwatchSeconds = 0;
+
+        private ImageSource _cachedWallpaperStrip;
+        private bool _cachedWallpaperAtBottom;
+        private string _lastWindowsSignature = "";
+        private IntPtr _lastExternalFg = IntPtr.Zero;
+        private bool _hiddenByFullscreen;
+        private bool _dodgedHidden;
+        private int _dodgeHideTicks;
+        private DispatcherTimer _dodgeTimer;
+        private System.Windows.Forms.NotifyIcon _trayIcon;
+        private Window _activeFlyout;
+        private Type _lastClosedFlyoutType;
+        private DateTime _lastFlyoutClosedAt = DateTime.MinValue;
+        private const int HOTKEY_SEARCH_ID = 9001;
+        private uint _wmTaskbarCreated;
+        private HwndSource _hwndSource;
+
+        private double DockHeight
+        {
+            get { return Math.Round(48.0 * (_cfg.DockSizePercent / 100.0)); }
+        }
+
+        public MainBarWindow()
+        {
+            _cfg = ConfigManager.Load();
+            _lastWallpaperSig = LiquidGlassRenderer.GetCurrentWallpaperSignature();
+            if (_cfg.AutoSyncWallpaperAccent)
+            {
+                var wc = LiquidGlassRenderer.ExtractWallpaperAccent();
+                _cfg.AccentName = "Auto";
+                _cfg.AccentHex = string.Format("#{0:X2}{1:X2}{2:X2}", wc.R, wc.G, wc.B);
+            }
+            _theme = AuraTheme.Get(_cfg.Theme, _cfg.AccentHex, _cfg.OpacityPercent);
+
+            Title = "ZarkaShell";
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            Topmost = true;
+            Background = Brushes.Transparent;
+            FontFamily = UiHelpers.UiFont;
+
+            _hoverPreview = new HoverPreviewPopup();
+            _livePreview = new WindowPreviewPopup(
+                h => FocusOrRestoreWindow(h, false),
+                h => NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero));
+            _previewDelayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
+            _previewDelayTimer.Tick += (s, e) =>
+            {
+                _previewDelayTimer.Stop();
+                var act = _pendingPreviewAction;
+                _pendingPreviewAction = null;
+                if (act != null && _activeFlyout == null) act();
+            };
+
+            RefreshWallpaperStripCache();
+            BuildUi();
+            PositionBar();
+            SetupTrayIcon();
+
+            SourceInitialized += (s, e) =>
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                int ex = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
+                ex |= NativeMethods.WS_EX_TOOLWINDOW;
+                ex &= ~NativeMethods.WS_EX_APPWINDOW;
+                NativeMethods.SetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE, ex);
+
+                _wmTaskbarCreated = NativeMethods.RegisterWindowMessage("TaskbarCreated");
+                _hwndSource = HwndSource.FromHwnd(hwnd);
+                if (_hwndSource != null) _hwndSource.AddHook(WndProcHook);
+
+                NativeMethods.RegisterHotKey(hwnd, HOTKEY_SEARCH_ID, NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT, NativeMethods.VK_SPACE);
+                NativeMethods.AddClipboardFormatListener(hwnd);
+
+                if (_cfg.KeepAwake) NativeMethods.SetKeepAwake(true);
+                ApplyWorkAreaAndTaskbar();
+            };
+
+            SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+            SystemEvents.SessionEnding += OnSessionEnding;
+            Closed += (s, e) => CleanupAndRestore();
+
+            _fastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _fastTimer.Tick += OnFastTick;
+            _fastTimer.Start();
+
+            _metricsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _metricsTimer.Tick += OnMetricsTick;
+            _metricsTimer.Start();
+
+            _eqTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+            _eqTimer.Tick += OnEqualizerTick;
+
+            _dodgeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(130) };
+            _dodgeTimer.Tick += OnSmartDodgeTick;
+
+            _monitor.UpdateMetrics();
+            _monitor.RefreshWeatherIfNeeded(_cfg.WeatherCity);
+            _monitor.RefreshPrayerTimesIfNeeded(_cfg.WeatherCity);
+            UpdateClock();
+            UpdateMetricsUi();
+            UpdateWeatherUi();
+            RefreshActiveWindows(true);
+            RefreshMediaAsync();
+            CaptureCurrentClipboardSilent();
+            SyncDesktopWidget();
+
+            var trimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            trimTimer.Tick += (s, e) =>
+            {
+                trimTimer.Stop();
+                if (_cfg.AutoDayNightTheme) CheckAutoDayNightTheme();
+                NativeMethods.TrimMemory();
+            };
+            trimTimer.Start();
+        }
+
+        private void RefreshWallpaperStripCache()
+        {
+            double sh = SystemParameters.PrimaryScreenHeight;
+            if (sh <= 0) sh = 720;
+            bool atBottom = (_cfg.Position == "Bottom");
+            double ratio = (DockHeight + 12.0) / sh;
+            _cachedWallpaperStrip = NativeMethods.LoadWallpaperStrip(atBottom, ratio);
+            _cachedWallpaperAtBottom = atBottom;
+        }
+
+        private bool IsOwnShellWindow(IntPtr h)
+        {
+            if (h == IntPtr.Zero) return false;
+            try
+            {
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(h, out pid);
+                return pid == (uint)Process.GetCurrentProcess().Id;
+            }
+            catch { return false; }
+        }
+
+        private IntPtr GetLiveExternalForeground()
+        {
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            if (fg != IntPtr.Zero && !IsOwnShellWindow(fg))
+            {
+                _lastExternalFg = fg;
+                return fg;
+            }
+            return _lastExternalFg;
+        }
+
+        private IntPtr WndProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_ACTIVATE = 0x0006;
+            const int WM_MOUSEACTIVATE = 0x0021;
+            const int MA_NOACTIVATE = 3;
+            const int WM_SYSCOMMAND = 0x0112;
+            const int SC_MINIMIZE = 0xF020;
+
+            if (msg == WM_MOUSEACTIVATE)
+            {
+                // Capture the real active external app right before the click, and avoid stealing foreground focus
+                // when no flyout is open (just like native Shell_TrayWnd so click-to-minimize is 100% instant & accurate!).
+                GetLiveExternalForeground();
+                if (_activeFlyout == null && (_desktopWidget == null || !_desktopWidget.HasActiveFlyout))
+                {
+                    handled = true;
+                    return (IntPtr)MA_NOACTIVATE;
+                }
+            }
+            else if (msg == WM_ACTIVATE)
+            {
+                if ((wParam.ToInt32() & 0xFFFF) != 0 && lParam != IntPtr.Zero && !IsOwnShellWindow(lParam))
+                {
+                    _lastExternalFg = lParam;
+                }
+            }
+            if (msg == WM_SYSCOMMAND && ((wParam.ToInt32() & 0xFFF0) == SC_MINIMIZE))
+            {
+                handled = true;
+                return IntPtr.Zero;
+            }
+            if (_wmTaskbarCreated != 0 && (uint)msg == _wmTaskbarCreated)
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    PositionBar();
+                    ApplyWorkAreaAndTaskbar();
+                    if (_desktopWidget != null) _desktopWidget.ApplyTheme(_theme);
+                }));
+            }
+            else if (msg == NativeMethods.WM_CLIPBOARDUPDATE)
+            {
+                Dispatcher.BeginInvoke(new Action(CaptureCurrentClipboardSilent));
+            }
+            else if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == HOTKEY_SEARCH_ID)
+            {
+                handled = true;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_activeFlyout is CommandPaletteFlyout)
+                    {
+                        try { _activeFlyout.Close(); } catch { }
+                        return;
+                    }
+                    Visibility = Visibility.Visible;
+                    OpenCommandPalette(Left + 210);
+                }));
+            }
+            return IntPtr.Zero;
+        }
+
+        private static bool IsClipboardExcludedForPrivacy()
+        {
+            try
+            {
+                // Respect official Windows Clipboard Privacy formats used by Bitwarden, 1Password, KeePass, Chrome, etc.
+                if (Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing"))
+                    return true;
+
+                if (Clipboard.ContainsData("CanIncludeInClipboardHistory"))
+                {
+                    object raw = Clipboard.GetData("CanIncludeInClipboardHistory");
+                    var ms = raw as System.IO.MemoryStream;
+                    if (ms != null && ms.Length >= 4)
+                    {
+                        byte[] b = ms.ToArray();
+                        if (BitConverter.ToInt32(b, 0) == 0) return true;
+                    }
+                    else if (raw is byte[] && ((byte[])raw).Length >= 4)
+                    {
+                        if (BitConverter.ToInt32((byte[])raw, 0) == 0) return true;
+                    }
+                    else if (raw is int && (int)raw == 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private void CaptureCurrentClipboardSilent()
+        {
+            try
+            {
+                if (IsClipboardExcludedForPrivacy()) return;
+                if (!Clipboard.ContainsText()) return;
+                string txt = Clipboard.GetText();
+                if (string.IsNullOrWhiteSpace(txt)) return;
+                if (txt.Length > 4000) txt = txt.Substring(0, 4000);
+                _clipboardHistory.Remove(txt);
+                _clipboardHistory.Insert(0, txt);
+                if (_clipboardHistory.Count > 10)
+                    _clipboardHistory.RemoveRange(10, _clipboardHistory.Count - 10);
+            }
+            catch { }
+        }
+
+        private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+        {
+            if (e.Category == UserPreferenceCategory.Desktop)
+            {
+                Dispatcher.BeginInvoke(new Action(() => HandleWallpaperChanged(false)));
+            }
+        }
+
+        private void HandleWallpaperChanged(bool showToast)
+        {
+            _lastWallpaperSig = LiquidGlassRenderer.GetCurrentWallpaperSignature();
+            LiquidGlassRenderer.ReleaseWallpaperCache();
+            RefreshWallpaperStripCache();
+
+            if (_cfg.AutoSyncWallpaperAccent)
+            {
+                double dpi = GetDpiScale();
+                var wc = LiquidGlassRenderer.ExtractWallpaperAccent(dpi, dpi);
+                string hex = string.Format("#{0:X2}{1:X2}{2:X2}", wc.R, wc.G, wc.B);
+                if (!string.Equals(_cfg.AccentHex, hex, StringComparison.OrdinalIgnoreCase))
+                {
+                    _cfg.AccentName = "Auto";
+                    _cfg.AccentHex = hex;
+                    ConfigManager.Save(_cfg);
+                    ApplyAllSettings();
+                    if (showToast) ShowToast("🎨 Tema & HUD diselaraskan dengan wallpaper baru");
+                    return;
+                }
+            }
+
+            if (_frostImage != null) _frostImage.Source = _cachedWallpaperStrip;
+            UpdateFrostClip();
+            if (_desktopWidget != null) _desktopWidget.ApplyTheme(_theme);
+            if (showToast) ShowToast("🎨 HUD & Kaca diselaraskan dengan wallpaper baru");
+        }
+
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Resume)
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    PositionBar();
+                    ApplyWorkAreaAndTaskbar();
+                    _monitor.RefreshWeatherIfNeeded(_cfg.WeatherCity, true);
+                    _monitor.RefreshPrayerTimesIfNeeded(_cfg.WeatherCity, true);
+                }));
+            }
+        }
+
+        private void OnDisplayChanged(object sender, EventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                LiquidGlassRenderer.ReleaseWallpaperCache();
+                RefreshWallpaperStripCache();
+                PositionBar();
+                ApplyWorkAreaAndTaskbar();
+                UpdateFrostClip();
+                if (_desktopWidget != null) _desktopWidget.ApplyTheme(_theme);
+            }));
+        }
+
+        private void OnSessionEnding(object sender, SessionEndingEventArgs e)
+        {
+            CleanupAndRestore();
+        }
+
+        private double GetDpiScale()
+        {
+            try
+            {
+                var src = PresentationSource.FromVisual(this);
+                if (src != null && src.CompositionTarget != null)
+                    return src.CompositionTarget.TransformToDevice.M22;
+            }
+            catch { }
+            return 1.0;
+        }
+
+        private void PositionBar()
+        {
+            double sw = SystemParameters.PrimaryScreenWidth;
+            double sh = SystemParameters.PrimaryScreenHeight;
+            double dockH = DockHeight;
+            double totalH = dockH + 28;
+
+            bool isCompactMinimal = !_cfg.ShowWeather && !_cfg.ShowMedia && !_cfg.ShowStats && !_cfg.ShowSpeakers;
+            double targetW = isCompactMinimal
+                ? Math.Min(sw - 36, Math.Max(760, sw * 0.78))
+                : Math.Max(920, sw - 16);
+
+            Width = Math.Min(sw - 16, targetW);
+            Height = totalH;
+            Left = (sw - Width) / 2.0;
+
+            if (_cfg.Position == "Bottom")
+            {
+                double dpi = GetDpiScale();
+                double trayLift = 0;
+                if (_peekingTray) trayLift = 50;
+                else if (!_cfg.HideNativeTaskbar)
+                {
+                    int trayPx = NativeMethods.GetVisibleNativeTaskbarBottomPx();
+                    if (trayPx > 0) trayLift = Math.Ceiling(trayPx / (dpi > 0 ? dpi : 1.0));
+                }
+                Top = sh - totalH - 2 - trayLift;
+            }
+            else
+            {
+                Top = 2;
+            }
+        }
+
+        private void UpdateFrostClip(bool force = false)
+        {
+            if (_dockBorder == null || _frostImage == null) return;
+            double w = Math.Max(100, _dockBorder.ActualWidth > 0 ? _dockBorder.ActualWidth : (Width - 8));
+            double h = DockHeight;
+            double radius = (h / 2.0) * (_cfg.CornerRadiusPercent / 100.0);
+
+            if (_dockShadowBackdrop != null) _dockShadowBackdrop.CornerRadius = new CornerRadius(radius);
+
+            // Solid / Matte / Developer / Neon themes skip blur & optical refraction completely -> razor-sharp & 0% blur GPU cost!
+            if (!_theme.UseGlassBackdrop)
+            {
+                _lastRefractSig = "";
+                _dockBorder.Background = _theme.BarBackground;
+                _dockBorder.BorderBrush = _theme.BorderStroke;
+                _dockBorder.BorderThickness = new Thickness(_theme.BorderWidth > 0 ? _theme.BorderWidth : 1.1);
+                _frostImage.Visibility = Visibility.Collapsed;
+                if (_tintLayer != null) _tintLayer.Visibility = Visibility.Collapsed;
+                if (_sheenLine != null) _sheenLine.Visibility = (_theme.Id == "CyberNeon") ? Visibility.Visible : Visibility.Collapsed;
+                return;
+            }
+            if (_sheenLine != null) _sheenLine.Visibility = Visibility.Visible;
+            _dockBorder.BorderThickness = new Thickness(1.1);
+
+            if (_cfg.EnableLiquidRefraction)
+            {
+                double dpi = GetDpiScale();
+                double dockLeft = Left + 4;
+                double dockTop = (_cfg.Position == "Bottom") ? (Top + Height - h - 5) : (Top + 4);
+                string sig = string.Format("{0:0}|{1:0}|{2:0}|{3:0}|{4:0}|{5}|{6}|{7}|{8}",
+                    dockLeft, dockTop, w, h, radius, _theme.Id, _cfg.AccentHex, _cfg.OpacityPercent, _lastWallpaperSig);
+                if (!force && sig == _lastRefractSig) return;
+                _lastRefractSig = sig;
+
+                _dockBorder.Background = LiquidGlassRenderer.RenderBackdropBrush(
+                    dockLeft, dockTop, w, h, radius, dpi, dpi, _theme, _cfg.OpacityPercent);
+                _frostImage.Visibility = Visibility.Collapsed;
+                if (_tintLayer != null) _tintLayer.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                _lastRefractSig = "";
+                _dockBorder.Background = Brushes.Transparent;
+                _frostImage.Visibility = Visibility.Visible;
+                _frostImage.Clip = new RectangleGeometry(new Rect(0, 0, w, h), radius, radius);
+                if (_tintLayer != null)
+                {
+                    _tintLayer.Visibility = Visibility.Visible;
+                    _tintLayer.CornerRadius = new CornerRadius(radius);
+                }
+            }
+            if (_sheenLine != null) _sheenLine.Margin = new Thickness(Math.Max(10, radius), 0, Math.Max(10, radius), 0);
+        }
+
+        private void BuildUi()
+        {
+            double dockH = DockHeight;
+            double radius = (dockH / 2.0) * (_cfg.CornerRadiusPercent / 100.0);
+            bool atBottom = (_cfg.Position == "Bottom");
+
+            if (_cachedWallpaperAtBottom != atBottom || _cachedWallpaperStrip == null)
+                RefreshWallpaperStripCache();
+
+            var outerGrid = new Grid { Background = Brushes.Transparent };
+
+            // Floating Toast notification pill
+            _toastText = UiHelpers.CreateText("", 11.5, Brushes.White, FontWeights.SemiBold);
+            _toastPill = new Border
+            {
+                Background = _theme.Accent,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 3, 12, 3),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = atBottom ? VerticalAlignment.Top : VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 1, 0, 1),
+                Visibility = Visibility.Collapsed,
+                Child = _toastText,
+                Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 2, Opacity = 0.35, Color = Colors.Black }
+            };
+            outerGrid.Children.Add(_toastPill);
+
+            // Isolated Static Shadow Backdrop (cached as GPU bitmap so scaling icons NEVER re-rasterizes a 1500px DropShadow!)
+            _dockShadowBackdrop = new Border
+            {
+                Height = dockH,
+                VerticalAlignment = atBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top,
+                Margin = new Thickness(4, atBottom ? 0 : 4, 4, atBottom ? 5 : 0),
+                Background = AuraTheme.BrushFromHex("#22000000"),
+                CornerRadius = new CornerRadius(radius),
+                IsHitTestVisible = false,
+                CacheMode = new BitmapCache(),
+                Effect = new DropShadowEffect
+                {
+                    BlurRadius = 16,
+                    ShadowDepth = 4,
+                    Opacity = 0.42,
+                    Color = Colors.Black
+                }
+            };
+            outerGrid.Children.Add(_dockShadowBackdrop);
+
+            // Outer Pill Capsule Shell (NO DropShadowEffect on interactive container -> butter-smooth 60 FPS icon hover!)
+            _dockBorder = new Border
+            {
+                Height = dockH,
+                VerticalAlignment = atBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top,
+                Margin = new Thickness(4, atBottom ? 0 : 4, 4, atBottom ? 5 : 0),
+                Background = Brushes.Transparent,
+                BorderBrush = _theme.BorderStroke,
+                BorderThickness = new Thickness(_theme.BorderWidth > 0 ? _theme.BorderWidth : 1.1),
+                CornerRadius = new CornerRadius(radius),
+                AllowDrop = true
+            };
+            _dockBorder.SizeChanged += (s, e) => UpdateFrostClip();
+            _dockBorder.DragEnter += (s, e) =>
+            {
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    e.Effects = DragDropEffects.Copy;
+                    _dockBorder.BorderBrush = _theme.Accent;
+                    _dockBorder.BorderThickness = new Thickness(1.8);
+                }
+                else e.Effects = DragDropEffects.None;
+            };
+            _dockBorder.DragLeave += (s, e) =>
+            {
+                _dockBorder.BorderBrush = _theme.BorderStroke;
+                _dockBorder.BorderThickness = new Thickness(1.1);
+            };
+            _dockBorder.Drop += (s, e) =>
+            {
+                _dockBorder.BorderBrush = _theme.BorderStroke;
+                _dockBorder.BorderThickness = new Thickness(1.1);
+                if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files == null || files.Length == 0) return;
+                int added = 0;
+                string lastNice = "";
+                foreach (var raw in files)
+                {
+                    if (string.IsNullOrEmpty(raw)) continue;
+                    string ext = System.IO.Path.GetExtension(raw).ToLowerInvariant();
+                    if (ext != ".exe" && ext != ".lnk") continue;
+                    string resolved = NativeMethods.ResolveShortcutTarget(raw);
+                    if (string.IsNullOrEmpty(resolved) || !System.IO.File.Exists(resolved)) continue;
+                    string nice = System.IO.Path.GetFileNameWithoutExtension(raw);
+                    if (!_cfg.PinnedApps.Any(p => string.Equals(p.Path, resolved, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _cfg.PinnedApps.Add(new PinnedAppItem { Name = nice, Path = resolved, Args = "" });
+                        added++;
+                        lastNice = nice;
+                    }
+                }
+                if (added > 0)
+                {
+                    ConfigManager.Save(_cfg);
+                    RefreshActiveWindows(true);
+                    ShowToast(added == 1 ? ("📌 Di-pin ke Dock: " + lastNice) : ("📌 " + added + " aplikasi di-pin ke Dock"));
+                }
+            };
+
+            var dockLayers = new Grid();
+
+            // Layer 1: Real Frosted Blur Wallpaper Backdrop (clipped smoothly to full pill corners!)
+            _frostImage = new Image
+            {
+                Source = _cachedWallpaperStrip,
+                Stretch = Stretch.Fill,
+                Opacity = _theme.IsDark ? 0.62 : 0.48,
+                IsHitTestVisible = false,
+                Effect = new BlurEffect { Radius = 24, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance }
+            };
+            RenderOptions.SetBitmapScalingMode(_frostImage, BitmapScalingMode.LowQuality);
+            dockLayers.Children.Add(_frostImage);
+
+            // Layer 2: Translucent Glass Tint (live adjustable via Opacity slider!)
+            _tintLayer = new Border
+            {
+                Background = _theme.BarBackground,
+                CornerRadius = new CornerRadius(radius),
+                IsHitTestVisible = false
+            };
+            dockLayers.Children.Add(_tintLayer);
+
+            // Layer 3: Subtle Top Specular Glass Sheen Line
+            var sheenBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+            sheenBrush.GradientStops.Add(new GradientStop(Colors.Transparent, 0.0));
+            sheenBrush.GradientStops.Add(new GradientStop(Color.FromArgb(_theme.IsDark ? (byte)110 : (byte)175, 255, 255, 255), 0.22));
+            sheenBrush.GradientStops.Add(new GradientStop(Color.FromArgb(_theme.IsDark ? (byte)140 : (byte)205, 255, 255, 255), 0.5));
+            sheenBrush.GradientStops.Add(new GradientStop(Color.FromArgb(_theme.IsDark ? (byte)110 : (byte)175, 255, 255, 255), 0.78));
+            sheenBrush.GradientStops.Add(new GradientStop(Colors.Transparent, 1.0));
+            sheenBrush.Freeze();
+
+            _sheenLine = new Border
+            {
+                Height = 1,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(Math.Max(10, radius), 0, Math.Max(10, radius), 0),
+                Background = sheenBrush,
+                IsHitTestVisible = false
+            };
+            dockLayers.Children.Add(_sheenLine);
+
+            // Layer 4: Interactive Content Grid
+            var barGrid = new Grid { Margin = new Thickness(9, 0, 9, 0) };
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            barGrid.MouseRightButtonUp += (s, e) =>
+            {
+                if (e.OriginalSource == barGrid || e.OriginalSource == _centerDockHost || e.OriginalSource == _dockAppsPanel)
+                {
+                    e.Handled = true;
+                    var pt = e.GetPosition(this);
+                    OpenSettingsFlyout(Left + pt.X);
+                }
+            };
+            barGrid.MouseLeftButtonDown += (s, e) =>
+            {
+                if (e.ClickCount == 2 && (e.OriginalSource == barGrid || e.OriginalSource == _centerDockHost || e.OriginalSource == _dockAppsPanel))
+                {
+                    e.Handled = true;
+                    NativeMethods.ToggleShowDesktop();
+                }
+            };
+
+            // =========================================================================
+            // LEFT ZONE: Smart Search + Wi-Fi + Quick Toggles + Clipboard + Speakers
+            // =========================================================================
+            var leftPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            // 1. Smart Search Pill (optional via ShowSearchPill — Alt+Space always works!)
+            if (_cfg.ShowSearchPill)
+            {
+                var searchContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var searchIcon = UiHelpers.CreateGlyph("\uE721", 12, _theme.Accent);
+                searchIcon.Margin = new Thickness(0, 0, 6, 0);
+                var searchHint = UiHelpers.CreateText("Cari / perintah...", 11.3, _theme.TextSecondary);
+                searchContent.Children.Add(searchIcon);
+                searchContent.Children.Add(searchHint);
+
+                Border searchPill = null;
+                searchPill = new Border
+                {
+                    Background = _theme.PillBg,
+                    BorderBrush = _theme.BorderStroke,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(Math.Min(16, radius)),
+                    Height = Math.Max(28, dockH - 16),
+                    Width = 128,
+                    Padding = new Thickness(9, 0, 9, 0),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Cursor = Cursors.Hand,
+                    Child = searchContent
+                };
+                AttachSimpleHoverPreview(searchPill, "Smart Search & Perintah", "Alt+Space", new List<string> { "Ketik 'make it pink', 'transparan 25', '12*8.5', 'cuaca'" });
+                searchPill.MouseEnter += (s, e) => { searchPill.BorderBrush = _theme.Accent; searchPill.Background = _theme.PillHoverBg; };
+                searchPill.MouseLeave += (s, e) => { searchPill.BorderBrush = _theme.BorderStroke; searchPill.Background = _theme.PillBg; };
+                searchPill.MouseLeftButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    OpenCommandPalette(GetAnchorX(searchPill) + 90);
+                };
+                leftPanel.Children.Add(searchPill);
+            }
+
+            // 2. Unified Quick Toggles Sub-Pill Capsule (Search icon when compact + Wi-Fi + Quick Toggles + Clipboard!)
+            var toggleGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            if (!_cfg.ShowSearchPill)
+            {
+                Border compactSearch = null;
+                compactSearch = CreateCircleToggle(UiHelpers.CreateGlyph("\uE721", 11.5, _theme.Accent), () =>
+                {
+                    OpenCommandPalette(GetAnchorX(compactSearch) + 110);
+                }, false);
+                compactSearch.Width = 24; compactSearch.Height = 24; compactSearch.CornerRadius = new CornerRadius(12);
+                compactSearch.Background = Brushes.Transparent; compactSearch.BorderThickness = new Thickness(0);
+                AttachSimpleHoverPreview(compactSearch, "Smart Search & Perintah", "Alt+Space", new List<string> { "Cari aplikasi, file, kalkulator, perintah cepat" });
+                toggleGroup.Children.Add(compactSearch);
+            }
+
+            _wifiGlyph = UiHelpers.CreateGlyph("\uE701", 11.5, _theme.Accent);
+            _wifiCircle = CreateCircleToggle(_wifiGlyph, () =>
+            {
+                OpenFlyout(new QuickTogglesFlyout(_theme, _cfg, _monitor, ApplyAllSettings, UpdateMetricsUi, TogglePeekSystemTray), GetAnchorX(_wifiCircle));
+            }, true);
+            _wifiCircle.Width = 24; _wifiCircle.Height = 24; _wifiCircle.CornerRadius = new CornerRadius(12);
+            AttachSimpleHoverPreview(_wifiCircle, "Wi-Fi & Jaringan", "Quick Toggles", new List<string> { "Klik untuk Bluetooth, Mic Mute, Kecerahan, Keep Awake" });
+            toggleGroup.Children.Add(_wifiCircle);
+
+            _togglesCircle = CreateCircleToggle(UiHelpers.CreateGlyph("\uE9E9", 11.5, _theme.TextPrimary), () =>
+            {
+                OpenFlyout(new QuickTogglesFlyout(_theme, _cfg, _monitor, ApplyAllSettings, UpdateMetricsUi, TogglePeekSystemTray), GetAnchorX(_togglesCircle));
+            }, false);
+            _togglesCircle.Width = 24; _togglesCircle.Height = 24; _togglesCircle.CornerRadius = new CornerRadius(12);
+            _togglesCircle.Background = Brushes.Transparent; _togglesCircle.BorderThickness = new Thickness(0);
+            AttachSimpleHoverPreview(_togglesCircle, "Quick Toggles", "Kontrol", new List<string> { "Bluetooth, Mic Mute, Cahaya Malam, Hemat Baterai" });
+            toggleGroup.Children.Add(_togglesCircle);
+
+            _volMixerGlyph = UiHelpers.CreateGlyph("\uE767", 11.5, _theme.TextPrimary);
+            _volMixerCircle = CreateCircleToggle(_volMixerGlyph, () =>
+            {
+                OpenFlyout(new VolumeMixerFlyout(_theme, UpdateMetricsUi), GetAnchorX(_volMixerCircle));
+            }, false);
+            _volMixerCircle.Width = 24; _volMixerCircle.Height = 24; _volMixerCircle.CornerRadius = new CornerRadius(12);
+            _volMixerCircle.Background = Brushes.Transparent; _volMixerCircle.BorderThickness = new Thickness(0);
+            _volMixerCircle.MouseRightButtonUp += (s, e) => { e.Handled = true; AudioController.ToggleMute(); UpdateMetricsUi(); };
+            _volMixerCircle.MouseDown += (s, e) => { if (e.ChangedButton == MouseButton.Middle) { e.Handled = true; AudioController.ToggleMute(); UpdateMetricsUi(); } };
+            _volMixerCircle.MouseWheel += (s, e) => { e.Handled = true; int nv = Math.Max(0, Math.Min(100, AudioController.GetVolumePercent() + (e.Delta > 0 ? 4 : -4))); AudioController.SetVolumePercent(nv); UpdateMetricsUi(); };
+            AttachSimpleHoverPreview(_volMixerCircle, "Volume Mixer (Per Aplikasi)", "Klik / Scroll", new List<string> { "Klik Kiri: Atur Volume per Aplikasi · Scroll: Master · Klik Kanan: Mute" });
+            toggleGroup.Children.Add(_volMixerCircle);
+
+            _clipCircle = CreateCircleToggle(UiHelpers.CreateGlyph("\uF0E3", 11.5, _theme.TextPrimary), () =>
+            {
+                OpenFlyout(new ClipboardHistoryFlyout(_theme, _clipboardHistory, ShowToast), GetAnchorX(_clipCircle));
+            }, false);
+            _clipCircle.Width = 24; _clipCircle.Height = 24; _clipCircle.CornerRadius = new CornerRadius(12);
+            _clipCircle.Background = Brushes.Transparent; _clipCircle.BorderThickness = new Thickness(0);
+            AttachSimpleHoverPreview(_clipCircle, "Riwayat Clipboard", "10 Terakhir", new List<string> { "Klik untuk salin ulang teks yang pernah di-copy" });
+            toggleGroup.Children.Add(_clipCircle);
+
+            var toggleCapsule = new Border
+            {
+                Background = _theme.PillBg,
+                BorderBrush = _theme.IsDark ? AuraTheme.BrushFromHex("#1AFFFFFF") : AuraTheme.BrushFromHex("#38FFFFFF"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(15),
+                Height = Math.Max(28, dockH - 16),
+                Padding = new Thickness(3, 0, 3, 0),
+                Margin = new Thickness(0, 0, 3, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = toggleGroup
+            };
+            leftPanel.Children.Add(toggleCapsule);
+
+            // 3. Inline Speakers Volume Bar
+            _volPctText = null; _volFillBar = null; _volTrackBar = null; _volGlyph = null;
+            if (_cfg.ShowSpeakers)
+            {
+                var volStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Width = 88 };
+                var volTop = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+                _volPctText = UiHelpers.CreateText("50%", 10, _theme.TextSecondary, FontWeights.SemiBold);
+                DockPanel.SetDock(_volPctText, Dock.Right);
+                volTop.Children.Add(_volPctText);
+
+                var volTitleRow = new StackPanel { Orientation = Orientation.Horizontal };
+                _volGlyph = UiHelpers.CreateGlyph("\uE767", 10.2, _theme.Accent);
+                _volGlyph.Margin = new Thickness(0, 0, 4, 0);
+                volTitleRow.Children.Add(_volGlyph);
+                volTitleRow.Children.Add(UiHelpers.CreateText("Speakers", 10.2, _theme.TextPrimary, FontWeights.Medium));
+                volTop.Children.Add(volTitleRow);
+                volStack.Children.Add(volTop);
+
+                _volFillBar = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = _theme.Accent, HorizontalAlignment = HorizontalAlignment.Left, Width = 44 };
+                _volTrackBar = new Border
+                {
+                    Height = 5,
+                    CornerRadius = new CornerRadius(2.5),
+                    Background = _theme.IsDark ? AuraTheme.BrushFromHex("#2EFFFFFF") : AuraTheme.BrushFromHex("#25000000"),
+                    Child = _volFillBar
+                };
+                volStack.Children.Add(_volTrackBar);
+
+                var volPill = new Border
+                {
+                    Background = _theme.PillBg,
+                    BorderBrush = _theme.IsDark ? AuraTheme.BrushFromHex("#1AFFFFFF") : AuraTheme.BrushFromHex("#38FFFFFF"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(13),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(3, 0, 4, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Cursor = Cursors.Hand,
+                    Child = volStack
+                };
+                AttachSimpleHoverPreview(volPill, "Master Volume", "Geser / Scroll", new List<string> { "Klik & geser atau scroll mouse · Klik kanan: Mute" });
+                volPill.MouseLeftButtonDown += (s, e) => { _draggingVol = true; volPill.CaptureMouse(); SetVolumeFromMouse(e.GetPosition(_volTrackBar).X); };
+                volPill.MouseMove += (s, e) => { if (_draggingVol) SetVolumeFromMouse(e.GetPosition(_volTrackBar).X); };
+                volPill.MouseLeftButtonUp += (s, e) => { if (_draggingVol) { _draggingVol = false; volPill.ReleaseMouseCapture(); } };
+                volPill.MouseRightButtonUp += (s, e) => { e.Handled = true; AudioController.ToggleMute(); UpdateMetricsUi(); };
+                volPill.MouseWheel += (s, e) => { e.Handled = true; AudioController.SetVolumePercent(AudioController.GetVolumePercent() + (e.Delta > 0 ? 4 : -4)); UpdateMetricsUi(); };
+                leftPanel.Children.Add(volPill);
+            }
+
+            Grid.SetColumn(leftPanel, 0);
+            barGrid.Children.Add(leftPanel);
+
+            // =========================================================================
+            // CENTER ZONE: Mac-Style Wave Magnifying App Dock (Zero Duplicates!)
+            // =========================================================================
+            _centerDockHost = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = Brushes.Transparent
+            };
+            _centerDockHost.MouseMove += OnDockWaveMouseMove;
+            _centerDockHost.MouseLeave += OnDockWaveMouseLeave;
+
+            // Start 4-square glass icon
+            var startGrid = new Grid { Width = 17, Height = 17 };
+            startGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            startGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
+            startGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            startGrid.RowDefinitions.Add(new RowDefinition());
+            startGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(2) });
+            startGrid.RowDefinitions.Add(new RowDefinition());
+            var startTileColors = new[] { "#F8FAFC", "#E2E8F0", "#CBD5E1", "#94A3B8" };
+            for (int i = 0; i < 4; i++)
+            {
+                var sq = new Border
+                {
+                    Background = _theme.IsDark ? AuraTheme.BrushFromHex(startTileColors[i]) : AuraTheme.BrushFromHex("#1E293B"),
+                    CornerRadius = new CornerRadius(1.5)
+                };
+                Grid.SetRow(sq, (i / 2) * 2);
+                Grid.SetColumn(sq, (i % 2) * 2);
+                startGrid.Children.Add(sq);
+            }
+            _startSlot = CreateWaveIconSlot(startGrid, "Menu Start", "Windows 11", new List<string> { "Klik kiri: Buka Start · Klik kanan: Power User Menu" }, false, false,
+                () => NativeMethods.OpenStartMenu(),
+                () =>
+                {
+                    var menu = new List<GlassMenuItem>
+                    {
+                        new GlassMenuItem { Glyph = "\uE9D9", Label = "Task Manager", OnClick = () => { try { Process.Start("taskmgr.exe"); } catch { } } },
+                        new GlassMenuItem { Glyph = "\uE756", Label = "Terminal", OnClick = () => { try { Process.Start("wt.exe"); } catch { try { Process.Start("cmd.exe"); } catch { } } } },
+                        new GlassMenuItem { Glyph = "\uE8B7", Label = "File Explorer", OnClick = () => { try { Process.Start("explorer.exe"); } catch { } } },
+                        new GlassMenuItem { Glyph = "\uE713", Label = "Pengaturan Windows", OnClick = () => { try { Process.Start(new ProcessStartInfo("ms-settings:") { UseShellExecute = true }); } catch { } } },
+                        new GlassMenuItem { Glyph = "\uE790", Label = "Kustomisasi ZarkaShell", OnClick = () => OpenSettingsFlyout(GetAnchorX(_startSlot.Wrapper)) },
+                        new GlassMenuItem { Glyph = "\uE72E", Label = "Kunci Layar (Win+L)", OnClick = () => { try { NativeMethods.LockWorkStation(); } catch { } } },
+                        new GlassMenuItem { Glyph = "\uE708", Label = "Tidur (Sleep)", OnClick = () => { try { System.Windows.Forms.Application.SetSuspendState(System.Windows.Forms.PowerState.Suspend, false, false); } catch { } } },
+                        new GlassMenuItem { Glyph = "\uE777", Label = "Restart", IsDanger = true, OnClick = () => {
+                            if (MessageBox.Show("Yakin ingin me-restart komputer sekarang?", "Konfirmasi Restart — ZarkaShell", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                                try { Process.Start("shutdown", "/r /t 0"); } catch { }
+                        } },
+                        new GlassMenuItem { Glyph = "\uE7E8", Label = "Matikan (Shutdown)", IsDanger = true, OnClick = () => {
+                            if (MessageBox.Show("Yakin ingin mematikan komputer sekarang?", "Konfirmasi Shutdown — ZarkaShell", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+                                try { Process.Start("shutdown", "/s /t 0"); } catch { }
+                        } }
+                    };
+                    OpenFlyout(new DarkGlassMenuFlyout(_theme, "Power User", menu), GetAnchorX(_startSlot.Wrapper));
+                });
+            _centerDockHost.Children.Add(_startSlot.Wrapper);
+
+            // Task View icon (optional via ShowTaskView)
+            _taskViewSlot = null;
+            if (_cfg.ShowTaskView)
+            {
+                var tvCanvas = new Grid { Width = 19, Height = 19 };
+                var backBox = new Border
+                {
+                    Width = 12,
+                    Height = 11,
+                    CornerRadius = new CornerRadius(2.4),
+                    Background = _theme.IsDark ? AuraTheme.BrushFromHex("#5594A3B8") : AuraTheme.BrushFromHex("#55475569"),
+                    BorderBrush = _theme.IsDark ? AuraTheme.BrushFromHex("#90CBD5E1") : AuraTheme.BrushFromHex("#90334155"),
+                    BorderThickness = new Thickness(1.1),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 1.5, 1, 0)
+                };
+                var frontBox = new Border
+                {
+                    Width = 12.5,
+                    Height = 11.5,
+                    CornerRadius = new CornerRadius(2.5),
+                    Background = _theme.IsDark ? AuraTheme.BrushFromHex("#E81E293B") : AuraTheme.BrushFromHex("#F0F8FAFC"),
+                    BorderBrush = _theme.IsDark ? AuraTheme.BrushFromHex("#F8FAFC") : AuraTheme.BrushFromHex("#0F172A"),
+                    BorderThickness = new Thickness(1.4),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(1, 0, 0, 1.5)
+                };
+                tvCanvas.Children.Add(backBox);
+                tvCanvas.Children.Add(frontBox);
+
+                _taskViewSlot = CreateWaveIconSlot(tvCanvas, "Task View & Desktop", "Win+Tab",
+                    new List<string> { "Klik: Lihat semua jendela · Scroll: Pindah Desktop", "Klik Kanan: Menu Virtual Desktop" },
+                    false, false,
+                    () => NativeMethods.OpenTaskView(),
+                    () =>
+                    {
+                        var menu = new List<GlassMenuItem>
+                        {
+                            new GlassMenuItem { Glyph = "\uE7C4", Label = "Buka Task View (Win+Tab)", OnClick = () => NativeMethods.OpenTaskView() },
+                            new GlassMenuItem { Glyph = "\uE76B", Label = "Desktop Sebelumnya", OnClick = () => NativeMethods.SwitchVirtualDesktop(false) },
+                            new GlassMenuItem { Glyph = "\uE76C", Label = "Desktop Berikutnya", OnClick = () => NativeMethods.SwitchVirtualDesktop(true) },
+                            new GlassMenuItem { Glyph = "\uE710", Label = "Buat Desktop Baru", OnClick = () => { NativeMethods.CreateVirtualDesktop(); ShowToast("✓ Desktop Baru Dibuat"); } },
+                            new GlassMenuItem { Glyph = "\uE8BB", Label = "Tutup Desktop Ini (Win+Ctrl+F4)", IsDanger = true, OnClick = () => { NativeMethods.CloseVirtualDesktop(); } }
+                        };
+                        OpenFlyout(new DarkGlassMenuFlyout(_theme, "Task View", menu), GetAnchorX(_taskViewSlot.Wrapper));
+                    });
+                _taskViewSlot.Wrapper.MouseWheel += (s, e) =>
+                {
+                    e.Handled = true;
+                    NativeMethods.SwitchVirtualDesktop(e.Delta < 0);
+                };
+                _centerDockHost.Children.Add(_taskViewSlot.Wrapper);
+            }
+
+            _dockAppsPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _centerDockHost.Children.Add(_dockAppsPanel);
+
+            Grid.SetColumn(_centerDockHost, 1);
+            barGrid.Children.Add(_centerDockHost);
+
+            // =========================================================================
+            // RIGHT ZONE: Clock (Calendar) + Dual-Bar CPU/RAM + Weather + Media + Bell + Gear
+            // =========================================================================
+            var rightPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            // 1. Rich 2-Line Clock -> Calendar & Agenda Flyout
+            var clockStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            var timeRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            _clockMainText = UiHelpers.CreateText("21:55", 13.5, _theme.TextPrimary, FontWeights.Bold);
+            _clockSecText = UiHelpers.CreateText(":00", 10, _theme.TextSecondary, FontWeights.Medium);
+            _clockSecText.Margin = new Thickness(1, 2.5, 0, 0);
+            timeRow.Children.Add(_clockMainText);
+            timeRow.Children.Add(_clockSecText);
+            _clockDateText = UiHelpers.CreateText("Sab 12 Des", 9.8, _theme.TextSecondary);
+            _clockDateText.HorizontalAlignment = HorizontalAlignment.Center;
+            _clockDateText.Margin = new Thickness(0, -1.5, 0, 0);
+            if (_theme.IsDark)
+            {
+                var txtShadow = new DropShadowEffect { BlurRadius = 5, ShadowDepth = 1, Opacity = 0.65, Color = Colors.Black };
+                _clockMainText.Effect = txtShadow;
+                _clockDateText.Effect = txtShadow;
+            }
+            clockStack.Children.Add(timeRow);
+            clockStack.Children.Add(_clockDateText);
+
+            Border clockPill = null;
+            clockPill = UiHelpers.CreatePill(_theme, clockStack, null, () =>
+            {
+                OpenFlyout(new CalendarAgendaFlyout(_theme, _cfg), GetAnchorX(clockPill));
+            }, () =>
+            {
+                var menu = new List<GlassMenuItem>
+                {
+                    new GlassMenuItem { Glyph = "\uE787", Label = "Kalender & Agenda", OnClick = () => OpenFlyout(new CalendarAgendaFlyout(_theme, _cfg), GetAnchorX(clockPill)) },
+                    new GlassMenuItem { Glyph = "\uE708", Label = "Jadwal Sholat 5 Waktu", OnClick = () => OpenFlyout(new PrayerTimesFlyout(_theme, _monitor, _cfg, () => _monitor.RefreshPrayerTimesIfNeeded(_cfg.WeatherCity, true)), GetAnchorX(clockPill)) },
+                    new GlassMenuItem { Glyph = "\uE916", Label = "Focus Timer & Stopwatch", OnClick = () => OpenTimerFlyout(GetAnchorX(clockPill)) },
+                    new GlassMenuItem { Glyph = "\uE823", Label = _cfg.ShowClockSeconds ? "Sembunyikan Detik" : "Tampilkan Detik", OnClick = () => { _cfg.ShowClockSeconds = !_cfg.ShowClockSeconds; ConfigManager.Save(_cfg); UpdateClock(); } },
+                    new GlassMenuItem { Glyph = "\uE713", Label = "Pengaturan ZarkaShell", OnClick = () => OpenSettingsFlyout(GetAnchorX(clockPill)) }
+                };
+                OpenFlyout(new DarkGlassMenuFlyout(_theme, "Jam & Jadwal", menu), GetAnchorX(clockPill));
+            }, null, new Thickness(8, 2, 8, 2), 13);
+            AttachSimpleHoverPreview(clockPill, "Kalender & Jadwal", "Klik / Klik Kanan", new List<string> { "Klik Kiri: Kalender · Klik Kanan: Jadwal Sholat, Timer, Detik" });
+            rightPanel.Children.Add(clockPill);
+
+            // 2. Dual-Bar CPU & RAM + Battery
+            _statsPill = null; _cpuFill = null; _ramFill = null; _batGlyph = null; _batPctText = null;
+            if (_cfg.ShowStats)
+            {
+                var dualGrid = new Grid { VerticalAlignment = VerticalAlignment.Center };
+                dualGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                dualGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7) });
+                dualGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var barsStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                var cpuRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 3) };
+                var cpuLbl = UiHelpers.CreateText("CPU", 9.3, _theme.TextSecondary, FontWeights.SemiBold); cpuLbl.Width = 23;
+                _cpuFill = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = _theme.Accent, HorizontalAlignment = HorizontalAlignment.Left, Width = 14 };
+                var cpuTrack = new Border { Width = 34, Height = 4, CornerRadius = new CornerRadius(2), Background = AuraTheme.BrushFromHex("#2EFFFFFF"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 4, 0), Child = _cpuFill };
+                _cpuPctText = UiHelpers.CreateText("15%", 9.3, _theme.TextPrimary, FontWeights.SemiBold); _cpuPctText.Width = 24;
+                cpuRow.Children.Add(cpuLbl); cpuRow.Children.Add(cpuTrack); cpuRow.Children.Add(_cpuPctText);
+
+                var ramRow = new StackPanel { Orientation = Orientation.Horizontal };
+                var ramLbl = UiHelpers.CreateText("RAM", 9.3, _theme.TextSecondary, FontWeights.SemiBold); ramLbl.Width = 23;
+                _ramFill = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = AuraTheme.BrushFromHex("#22C55E"), HorizontalAlignment = HorizontalAlignment.Left, Width = 24 };
+                var ramTrack = new Border { Width = 34, Height = 4, CornerRadius = new CornerRadius(2), Background = AuraTheme.BrushFromHex("#2EFFFFFF"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 4, 0), Child = _ramFill };
+                _ramPctText = UiHelpers.CreateText("72%", 9.3, _theme.TextPrimary, FontWeights.SemiBold); _ramPctText.Width = 24;
+                ramRow.Children.Add(ramLbl); ramRow.Children.Add(ramTrack); ramRow.Children.Add(_ramPctText);
+
+                barsStack.Children.Add(cpuRow);
+                barsStack.Children.Add(ramRow);
+                Grid.SetColumn(barsStack, 0);
+                dualGrid.Children.Add(barsStack);
+
+                var batStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                _batGlyph = UiHelpers.CreateGlyph("\uEBAB", 11.5, AuraTheme.BrushFromHex("#38BDF8"));
+                _batGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+                _batPctText = UiHelpers.CreateText("100%", 9.3, _theme.TextPrimary, FontWeights.SemiBold);
+                _batPctText.HorizontalAlignment = HorizontalAlignment.Center;
+                batStack.Children.Add(_batGlyph);
+                batStack.Children.Add(_batPctText);
+                Grid.SetColumn(batStack, 2);
+                dualGrid.Children.Add(batStack);
+
+                _statsPill = UiHelpers.CreatePill(_theme, dualGrid, null, () =>
+                {
+                    OpenFlyout(new SystemStatsFlyout(_theme, _monitor, _cfg), GetAnchorX(_statsPill));
+                }, null, null, new Thickness(8, 3, 8, 3), 13);
+                _statsPill.MouseEnter += (s, e) =>
+                {
+                    var st = TimeSpan.FromSeconds(_cfg.ScreenTimeSeconds);
+                    var lines = new List<string> {
+                        string.Format("RAM: {0:0.0} / {1:0.0} GB · Screen Time: {2}j {3}m", _monitor.RamUsedGB, _monitor.RamTotalGB, (int)st.TotalHours, st.Minutes),
+                        string.Format("Internet: ↓ {0} · ↑ {1}", SystemMonitor.FormatSpeed(_monitor.DownloadKBps), SystemMonitor.FormatSpeed(_monitor.UploadKBps))
+                    };
+                    _hoverPreview.ShowPreview(_theme, "Monitor Sistem & Internet", "Klik", lines, GetAnchorX(_statsPill), this, _cfg.Position == "Top");
+                };
+                _statsPill.MouseLeave += (s, e) => _hoverPreview.HidePreview();
+                rightPanel.Children.Add(_statsPill);
+            }
+
+            // 3. Vibrant Weather Card -> 3-Day Forecast & Change City Flyout!
+            _weatherCard = null;
+            if (_cfg.ShowWeather)
+            {
+                var wGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                wGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#38BDF8"), 0.0));
+                wGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#2563EB"), 1.0));
+
+                var wDock = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+                _weatherTempTb = UiHelpers.CreateText("29°", 15.5, Brushes.White, FontWeights.Bold);
+                _weatherTempTb.Margin = new Thickness(6, 0, 0, 0);
+                DockPanel.SetDock(_weatherTempTb, Dock.Right);
+                wDock.Children.Add(_weatherTempTb);
+
+                var wTextStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, MaxWidth = 78 };
+                _weatherCondTb = UiHelpers.CreateText("Cerah", 9.8, Brushes.White, FontWeights.SemiBold);
+                _weatherCondTb.TextTrimming = TextTrimming.CharacterEllipsis;
+                _weatherCityTb = UiHelpers.CreateText("Lokal", 9.0, AuraTheme.BrushFromHex("#DBEAFE"));
+                _weatherCityTb.TextTrimming = TextTrimming.CharacterEllipsis;
+                wTextStack.Children.Add(_weatherCondTb);
+                wTextStack.Children.Add(_weatherCityTb);
+                wDock.Children.Add(wTextStack);
+
+                _weatherCard = new Border
+                {
+                    Background = wGrad,
+                    CornerRadius = new CornerRadius(13),
+                    Height = Math.Max(30, dockH - 14),
+                    Padding = new Thickness(8, 2, 8, 2),
+                    Margin = new Thickness(2.5, 0, 2.5, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Cursor = Cursors.Hand,
+                    Child = wDock
+                };
+                _weatherCard.MouseEnter += (s, e) =>
+                {
+                    _weatherCard.Opacity = 0.92;
+                    var w = _monitor.Weather;
+                    _hoverPreview.ShowPreview(_theme, (w != null ? w.City : "Cuaca"), (w != null ? w.TempC : ""),
+                        new List<string> { (w != null ? w.Condition + " · " + w.HighLow : ""), "Klik untuk Prakiraan 3 Hari & Ganti Kota" },
+                        GetAnchorX(_weatherCard), this, _cfg.Position == "Top");
+                };
+                _weatherCard.MouseLeave += (s, e) => { _weatherCard.Opacity = 1.0; _hoverPreview.HidePreview(); };
+                _weatherCard.MouseLeftButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    _hoverPreview.HidePreview();
+                    OpenFlyout(new WeatherForecastFlyout(_theme, _cfg, _monitor, ShowToast, UpdateWeatherUi), GetAnchorX(_weatherCard));
+                };
+                rightPanel.Children.Add(_weatherCard);
+            }
+
+            // 4. Adaptive Media Card (Cover-Art Color + Clean Idle + Prev/Play/Next + Pomodoro/Stopwatch!)
+            _mediaCard = null; _mediaThumbWrap = null; _mediaThumbImg = null; _mediaTitleTb = null; _eqBars = null; _eqStack = null; _prevMediaBtn = null; _lastMediaBgColor = null;
+            if (_cfg.ShowMedia)
+            {
+                var mDock = new DockPanel { VerticalAlignment = VerticalAlignment.Center, Width = 164 };
+
+                _mediaThumbImg = new Image { Width = 24, Height = 24, Stretch = Stretch.UniformToFill };
+                RenderOptions.SetBitmapScalingMode(_mediaThumbImg, BitmapScalingMode.HighQuality);
+                _mediaThumbWrap = new Border
+                {
+                    Width = 24,
+                    Height = 24,
+                    CornerRadius = new CornerRadius(6),
+                    Clip = new RectangleGeometry(new Rect(0, 0, 24, 24), 6, 6),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Visibility = Visibility.Collapsed,
+                    Child = _mediaThumbImg
+                };
+                DockPanel.SetDock(_mediaThumbWrap, Dock.Left);
+                mDock.Children.Add(_mediaThumbWrap);
+
+                var mCtrl = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+
+                // 3-Bar Animated Mini Equalizer (hidden cleanly when NOT playing music!)
+                _eqStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom, Height = 12, Margin = new Thickness(0, 0, 4, 5), Visibility = Visibility.Collapsed };
+                _eqBars = new Border[3];
+                for (int i = 0; i < 3; i++)
+                {
+                    _eqBars[i] = new Border
+                    {
+                        Width = 2.2,
+                        Height = 4,
+                        CornerRadius = new CornerRadius(1),
+                        Background = AuraTheme.BrushFromHex("#FEF3C7"),
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                        Margin = new Thickness(0.8, 0, 0.8, 0)
+                    };
+                    _eqStack.Children.Add(_eqBars[i]);
+                }
+                mCtrl.Children.Add(_eqStack);
+
+                // Prev button (shown when media active)
+                var prevIcon = UiHelpers.CreateGlyph("\uE892", 9.5, AuraTheme.BrushFromHex("#F1F5F9"));
+                prevIcon.HorizontalAlignment = HorizontalAlignment.Center;
+                _prevMediaBtn = new Border
+                {
+                    Width = 18,
+                    Height = 18,
+                    CornerRadius = new CornerRadius(9),
+                    Background = Brushes.Transparent,
+                    Margin = new Thickness(0, 0, 1, 0),
+                    Cursor = Cursors.Hand,
+                    Visibility = Visibility.Collapsed,
+                    Child = new Grid { Children = { prevIcon } }
+                };
+                _prevMediaBtn.MouseEnter += (s, e) => _prevMediaBtn.Background = AuraTheme.BrushFromHex("#28FFFFFF");
+                _prevMediaBtn.MouseLeave += (s, e) => _prevMediaBtn.Background = Brushes.Transparent;
+                _prevMediaBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; NativeMethods.SendMediaKey(NativeMethods.VK_MEDIA_PREV_TRACK); };
+                mCtrl.Children.Add(_prevMediaBtn);
+
+                _playPauseGlyph = UiHelpers.CreateGlyph("\uE768", 10.5, Brushes.White);
+                _playPauseGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+                var playBtn = new Border
+                {
+                    Width = 21,
+                    Height = 21,
+                    CornerRadius = new CornerRadius(10.5),
+                    Background = AuraTheme.BrushFromHex("#35FFFFFF"),
+                    Cursor = Cursors.Hand,
+                    Child = new Grid { Children = { _playPauseGlyph } }
+                };
+                playBtn.MouseLeftButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    NativeMethods.SendMediaKey(NativeMethods.VK_MEDIA_PLAY_PAUSE);
+                    RefreshMediaAsync();
+                };
+
+                var nextIcon = UiHelpers.CreateGlyph("\uE893", 9.5, AuraTheme.BrushFromHex("#F1F5F9"));
+                nextIcon.HorizontalAlignment = HorizontalAlignment.Center;
+                var nextBtn = new Border
+                {
+                    Width = 18,
+                    Height = 18,
+                    CornerRadius = new CornerRadius(9),
+                    Background = Brushes.Transparent,
+                    Margin = new Thickness(1, 0, 0, 0),
+                    Cursor = Cursors.Hand,
+                    Child = new Grid { Children = { nextIcon } }
+                };
+                nextBtn.MouseEnter += (s, e) => nextBtn.Background = AuraTheme.BrushFromHex("#28FFFFFF");
+                nextBtn.MouseLeave += (s, e) => nextBtn.Background = Brushes.Transparent;
+                nextBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; NativeMethods.SendMediaKey(NativeMethods.VK_MEDIA_NEXT_TRACK); };
+
+                mCtrl.Children.Add(playBtn);
+                mCtrl.Children.Add(nextBtn);
+                DockPanel.SetDock(mCtrl, Dock.Right);
+                mDock.Children.Add(mCtrl);
+
+                var mText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                _mediaTitleTb = UiHelpers.CreateText("Focus · 25:00", 10.2, Brushes.White, FontWeights.SemiBold);
+                _mediaTitleTb.TextTrimming = TextTrimming.CharacterEllipsis;
+                _mediaSubTb = UiHelpers.CreateText("Klik kanan: Timer", 9.0, AuraTheme.BrushFromHex("#FDE68A"));
+                _mediaSubTb.TextTrimming = TextTrimming.CharacterEllipsis;
+                mText.Children.Add(_mediaTitleTb);
+                mText.Children.Add(_mediaSubTb);
+                mDock.Children.Add(mText);
+
+                _mediaCard = new Border
+                {
+                    CornerRadius = new CornerRadius(13),
+                    Height = Math.Max(30, dockH - 14),
+                    Padding = new Thickness(7, 2, 6, 2),
+                    Margin = new Thickness(2.5, 0, 3, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Cursor = Cursors.Hand,
+                    Child = mDock
+                };
+                ApplyMediaCardGradient(null);
+
+                _mediaCard.MouseEnter += (s, e) =>
+                {
+                    _hoverPreview.ShowPreview(_theme, _mediaTitleTb.Text, _timerRunning ? "Timer Aktif" : (_mediaCurrentlyPlaying ? "Playing" : "Focus"),
+                        new List<string> { _mediaSubTb.Text, "Klik Kiri: Play/Pause · Klik Kanan: Pomodoro & Stopwatch" },
+                        GetAnchorX(_mediaCard), this, _cfg.Position == "Top");
+                };
+                _mediaCard.MouseLeave += (s, e) => _hoverPreview.HidePreview();
+                _mediaCard.MouseLeftButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    _hoverPreview.HidePreview();
+                    if (_timerRunning || _mediaTitleTb.Text.StartsWith("Focus") || _mediaTitleTb.Text.StartsWith("Stopwatch") || _mediaTitleTb.Text.StartsWith("Istirahat"))
+                    {
+                        OpenTimerFlyout(GetAnchorX(_mediaCard));
+                    }
+                    else
+                    {
+                        NativeMethods.SendMediaKey(NativeMethods.VK_MEDIA_PLAY_PAUSE);
+                        RefreshMediaAsync();
+                    }
+                };
+                _mediaCard.MouseRightButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    _hoverPreview.HidePreview();
+                    OpenTimerFlyout(GetAnchorX(_mediaCard));
+                };
+                rightPanel.Children.Add(_mediaCard);
+            }
+
+            // 5. System Tray Peek (^) + Notification Bell + Settings Gear + Show Desktop Sliver
+            _trayPeekBtn = CreateCircleToggle(UiHelpers.CreateGlyph("\uE70E", 10.5, _peekingTray ? _theme.Accent : _theme.TextPrimary), TogglePeekSystemTray, _peekingTray);
+            _trayPeekBtn.Width = 24; _trayPeekBtn.Height = 24; _trayPeekBtn.CornerRadius = new CornerRadius(12);
+            AttachSimpleHoverPreview(_trayPeekBtn, "Intip System Tray (^)", "USB / VPN / Tray", new List<string> { "Tampilkan taskbar bawaan sementara untuk klik ikon tray tersembunyi" });
+            rightPanel.Children.Add(_trayPeekBtn);
+
+            var notifBtn = CreateCircleToggle(UiHelpers.CreateGlyph("\uEA8F", 11.2, _theme.TextPrimary), () => NativeMethods.OpenNotifications(), false);
+            notifBtn.Width = 26; notifBtn.Height = 26; notifBtn.CornerRadius = new CornerRadius(13);
+            notifBtn.MouseRightButtonUp += (s, e) => { e.Handled = true; NativeMethods.OpenWindowsQuickSettings(); };
+            AttachSimpleHoverPreview(notifBtn, "Notifikasi & Quick Settings", "Win+N / Win+A", new List<string> { "Klik Kiri: Notifikasi · Klik Kanan: Bluetooth & Quick Settings" });
+            rightPanel.Children.Add(notifBtn);
+
+            Border gearBtn = null;
+            gearBtn = CreateCircleToggle(UiHelpers.CreateGlyph("\uE713", 11.5, _theme.TextSecondary), () => OpenSettingsFlyout(GetAnchorX(gearBtn)), false);
+            gearBtn.Width = 26; gearBtn.Height = 26; gearBtn.CornerRadius = new CornerRadius(13);
+            AttachSimpleHoverPreview(gearBtn, "ZarkaShell · Zarka Studio", "Pengaturan", new List<string> { "Tema, Wallpaper Studio, Sudut, Ukuran, Widget, Keluar" });
+            rightPanel.Children.Add(gearBtn);
+
+            var showDesktopBtn = new Border
+            {
+                Width = 5,
+                Height = 22,
+                CornerRadius = new CornerRadius(2.5),
+                Background = _theme.Separator,
+                Margin = new Thickness(3, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand
+            };
+            AttachSimpleHoverPreview(showDesktopBtn, "Tampilkan Desktop", "Win+D", null);
+            showDesktopBtn.MouseEnter += (s, e) => showDesktopBtn.Background = _theme.Accent;
+            showDesktopBtn.MouseLeave += (s, e) => showDesktopBtn.Background = _theme.Separator;
+            showDesktopBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; NativeMethods.ToggleShowDesktop(); };
+            rightPanel.Children.Add(showDesktopBtn);
+
+            Grid.SetColumn(rightPanel, 2);
+            barGrid.Children.Add(rightPanel);
+
+            dockLayers.Children.Add(barGrid);
+            _dockBorder.Child = dockLayers;
+            outerGrid.Children.Add(_dockBorder);
+            Content = outerGrid;
+
+            UpdateFrostClip();
+        }
+
+        private void ScheduleHoverPreview(Action showAction, bool fastSwitch)
+        {
+            if (_previewDelayTimer == null) return;
+            _previewDelayTimer.Stop();
+            _pendingPreviewAction = showAction;
+            _previewDelayTimer.Interval = TimeSpan.FromMilliseconds(fastSwitch ? 55 : 145);
+            _previewDelayTimer.Start();
+        }
+
+        private void CancelPendingPreview()
+        {
+            if (_previewDelayTimer != null) _previewDelayTimer.Stop();
+            _pendingPreviewAction = null;
+        }
+
+        private void AttachSimpleHoverPreview(FrameworkElement el, string title, string badge, List<string> lines)
+        {
+            el.MouseEnter += (s, e) =>
+            {
+                if (_activeFlyout != null) return;
+                bool alreadyShowing = (_hoverPreview != null && _hoverPreview.IsVisible) || (_livePreview != null && _livePreview.IsVisible);
+                ScheduleHoverPreview(() =>
+                {
+                    if (_livePreview != null) _livePreview.HideImmediate();
+                    _hoverPreview.ShowPreview(_theme, title, badge, lines, GetAnchorX(el), this, _cfg.Position == "Top");
+                }, alreadyShowing);
+            };
+            el.MouseLeave += (s, e) =>
+            {
+                CancelPendingPreview();
+                _hoverPreview.HidePreview();
+            };
+        }
+
+        private Border CreateCircleToggle(UIElement icon, Action onClick, bool accentActive)
+        {
+            var b = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(14),
+                Background = accentActive ? _theme.AccentSoft : _theme.PillBg,
+                BorderBrush = accentActive ? _theme.Accent : (_theme.IsDark ? AuraTheme.BrushFromHex("#1AFFFFFF") : AuraTheme.BrushFromHex("#38FFFFFF")),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(1.8, 0, 1.8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                Child = new Grid { Children = { icon } }
+            };
+            if (icon is FrameworkElement)
+            {
+                ((FrameworkElement)icon).HorizontalAlignment = HorizontalAlignment.Center;
+                ((FrameworkElement)icon).VerticalAlignment = VerticalAlignment.Center;
+            }
+            Brush baseBg = b.Background;
+            b.MouseEnter += (s, e) => b.Background = _theme.PillHoverBg;
+            b.MouseLeave += (s, e) => b.Background = baseBg;
+            b.MouseLeftButtonUp += (s, e) => { e.Handled = true; _hoverPreview.HidePreview(); if (onClick != null) onClick(); };
+            return b;
+        }
+
+        // True macOS 60 FPS Spring Wave Engine (Fitts's Law full-height hitbox + debounced Multi-Window GPU DWM Preview!)
+        private DockIconSlot CreateWaveIconSlot(UIElement iconContent, string title, string badge, List<string> lines, bool isRunning, bool isActive, Action onClick, Action onRightClick = null, Action onMiddleClick = null, int countBadge = 0, IntPtr targetHwnd = default(IntPtr), ImageSource previewIcon = null, List<WindowInfo> targetWindows = null)
+        {
+            var grid = new Grid { Width = 36, Height = Math.Max(36, DockHeight - 4) };
+            var scale = new ScaleTransform(1.0, 1.0);
+            var translate = new TranslateTransform(0, 0);
+            var tg = new TransformGroup();
+            tg.Children.Add(scale);
+            tg.Children.Add(translate);
+
+            var iconHost = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(8),
+                Background = isActive ? _theme.AccentSoft : Brushes.Transparent,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                RenderTransformOrigin = new Point(0.5, 0.85),
+                RenderTransform = tg,
+                Child = iconContent
+            };
+            grid.Children.Add(iconHost);
+
+            if (countBadge >= 2)
+            {
+                var badgeCircle = new Border
+                {
+                    MinWidth = 14,
+                    Height = 14,
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(3, 0, 3, 0),
+                    Background = _theme.Accent,
+                    BorderBrush = AuraTheme.BrushFromHex("#CC0E1118"),
+                    BorderThickness = new Thickness(1),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 3, 0, 0),
+                    IsHitTestVisible = false,
+                    Child = new TextBlock
+                    {
+                        Text = countBadge > 9 ? "9+" : countBadge.ToString(),
+                        FontFamily = UiHelpers.UiFont,
+                        FontSize = 8.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                grid.Children.Add(badgeCircle);
+            }
+
+            if (isRunning)
+            {
+                grid.Children.Add(new Border
+                {
+                    Width = isActive ? 12 : 4,
+                    Height = 3,
+                    CornerRadius = new CornerRadius(1.5),
+                    Background = isActive ? _theme.Accent : _theme.TextSecondary,
+                    Opacity = isActive ? 1.0 : 0.7,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, 0, 2)
+                });
+            }
+
+            var wrapper = new Border
+            {
+                Background = AuraTheme.BrushFromHex("#01000000"), // full-height Fitts's Law hitbox, zero dead zone!
+                Margin = new Thickness(1.5, 0, 1.5, 0),
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Cursor = Cursors.Hand,
+                Child = grid
+            };
+
+            var slot = new DockIconSlot
+            {
+                Wrapper = wrapper,
+                Scale = scale,
+                Translate = translate,
+                PreviewTitle = title,
+                PreviewBadge = badge,
+                PreviewLines = lines,
+                TargetWindowHwnd = targetHwnd,
+                TargetWindows = targetWindows,
+                PreviewIcon = previewIcon
+            };
+
+            wrapper.MouseEnter += (s, e) =>
+            {
+                if (_activeFlyout != null) return;
+                bool alreadyShowing = (_hoverPreview != null && _hoverPreview.IsVisible) || (_livePreview != null && _livePreview.IsVisible);
+                ScheduleHoverPreview(() =>
+                {
+                    if (_cfg.EnableLivePreviews && _livePreview != null && (slot.TargetWindows != null && slot.TargetWindows.Count > 0 || slot.TargetWindowHwnd != IntPtr.Zero))
+                    {
+                        _hoverPreview.HidePreview();
+                        if (slot.TargetWindows != null && slot.TargetWindows.Count > 0)
+                            _livePreview.ShowPreviews(slot.TargetWindows, wrapper, this, _cfg.Position == "Top", _theme);
+                        else
+                            _livePreview.ShowPreview(slot.TargetWindowHwnd, slot.PreviewTitle, slot.PreviewIcon, wrapper, this, _cfg.Position == "Top", _theme);
+                    }
+                    else
+                    {
+                        if (_livePreview != null) _livePreview.HideImmediate();
+                        _hoverPreview.ShowPreview(_theme, slot.PreviewTitle, slot.PreviewBadge, slot.PreviewLines, GetAnchorX(wrapper), this, _cfg.Position == "Top");
+                    }
+                }, alreadyShowing);
+            };
+            wrapper.MouseLeave += (s, e) =>
+            {
+                CancelPendingPreview();
+                _hoverPreview.HidePreview();
+                if ((slot.TargetWindowHwnd != IntPtr.Zero || (slot.TargetWindows != null && slot.TargetWindows.Count > 0)) && _livePreview != null)
+                    _livePreview.ScheduleHide();
+            };
+            wrapper.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
+            wrapper.MouseLeftButtonUp += (s, e) => { e.Handled = true; CancelPendingPreview(); _hoverPreview.HidePreview(); if (_livePreview != null) _livePreview.HideImmediate(); if (onClick != null) onClick(); };
+            if (onRightClick != null)
+            {
+                wrapper.MouseRightButtonDown += (s, e) => { e.Handled = true; };
+                wrapper.MouseRightButtonUp += (s, e) => { e.Handled = true; CancelPendingPreview(); _hoverPreview.HidePreview(); if (_livePreview != null) _livePreview.HideImmediate(); onRightClick(); };
+            }
+            if (onMiddleClick != null)
+                wrapper.MouseDown += (s, e) => { if (e.ChangedButton == MouseButton.Middle) { e.Handled = true; CancelPendingPreview(); _hoverPreview.HidePreview(); if (_livePreview != null) _livePreview.HideImmediate(); onMiddleClick(); } };
+
+            return slot;
+        }
+
+        private void EnsureWaveSpringRunning()
+        {
+            if (!_waveAnimating)
+            {
+                _waveAnimating = true;
+                CompositionTarget.Rendering += OnWaveSpringFrame;
+            }
+        }
+
+        private void StopWaveSpring()
+        {
+            if (_waveAnimating)
+            {
+                _waveAnimating = false;
+                CompositionTarget.Rendering -= OnWaveSpringFrame;
+            }
+        }
+
+        private void OnWaveSpringFrame(object sender, EventArgs e)
+        {
+            bool anyMoving = false;
+            const double lerp = 0.34; // crisp 60 FPS responsive spring
+
+            if (_startSlot != null && StepSlotSpring(_startSlot, lerp)) anyMoving = true;
+            if (_taskViewSlot != null && StepSlotSpring(_taskViewSlot, lerp)) anyMoving = true;
+            for (int i = 0; i < _dockSlots.Count; i++)
+            {
+                if (StepSlotSpring(_dockSlots[i], lerp)) anyMoving = true;
+            }
+
+            if (!anyMoving) StopWaveSpring();
+        }
+
+        private static bool StepSlotSpring(DockIconSlot slot, double lerp)
+        {
+            double ds = slot.TargetScale - slot.Scale.ScaleX;
+            double dy = slot.TargetLift - slot.Translate.Y;
+            if (Math.Abs(ds) < 0.004 && Math.Abs(dy) < 0.08)
+            {
+                slot.Scale.ScaleX = slot.TargetScale;
+                slot.Scale.ScaleY = slot.TargetScale;
+                slot.Translate.Y = slot.TargetLift;
+                return false;
+            }
+            double ns = slot.Scale.ScaleX + ds * lerp;
+            slot.Scale.ScaleX = ns;
+            slot.Scale.ScaleY = ns;
+            slot.Translate.Y = slot.Translate.Y + dy * lerp;
+            return true;
+        }
+
+        private void UpdateSlotWaveTarget(DockIconSlot slot, double mouseX, bool atBottom)
+        {
+            if (slot == null) return;
+            try
+            {
+                var pt = slot.Wrapper.TransformToAncestor(_centerDockHost).Transform(new Point(slot.Wrapper.ActualWidth / 2.0, 0));
+                double dist = Math.Abs(mouseX - pt.X);
+                double factor = Math.Exp(-(dist * dist) / (2.0 * 34.0 * 34.0));
+                slot.TargetScale = 1.0 + (0.34 * factor);
+                slot.TargetLift = (atBottom ? -6.5 : 4.5) * factor;
+                Panel.SetZIndex(slot.Wrapper, factor > 0.5 ? 10 : (factor > 0.2 ? 5 : 0));
+            }
+            catch { }
+        }
+
+        private void OnDockWaveMouseMove(object sender, MouseEventArgs e)
+        {
+            if (_centerDockHost == null) return;
+            double mouseX = e.GetPosition(_centerDockHost).X;
+            bool atBottom = (_cfg.Position == "Bottom");
+
+            UpdateSlotWaveTarget(_startSlot, mouseX, atBottom);
+            UpdateSlotWaveTarget(_taskViewSlot, mouseX, atBottom);
+            for (int i = 0; i < _dockSlots.Count; i++)
+                UpdateSlotWaveTarget(_dockSlots[i], mouseX, atBottom);
+
+            EnsureWaveSpringRunning();
+        }
+
+        private void OnDockWaveMouseLeave(object sender, MouseEventArgs e)
+        {
+            CancelPendingPreview();
+            _hoverPreview.HidePreview();
+            if (_livePreview != null) _livePreview.ScheduleHide();
+
+            if (_startSlot != null) { _startSlot.TargetScale = 1.0; _startSlot.TargetLift = 0.0; Panel.SetZIndex(_startSlot.Wrapper, 0); }
+            if (_taskViewSlot != null) { _taskViewSlot.TargetScale = 1.0; _taskViewSlot.TargetLift = 0.0; Panel.SetZIndex(_taskViewSlot.Wrapper, 0); }
+            for (int i = 0; i < _dockSlots.Count; i++)
+            {
+                _dockSlots[i].TargetScale = 1.0;
+                _dockSlots[i].TargetLift = 0.0;
+                Panel.SetZIndex(_dockSlots[i].Wrapper, 0);
+            }
+            EnsureWaveSpringRunning();
+        }
+
+        private void OnEqualizerTick(object sender, EventArgs e)
+        {
+            if (_eqBars == null || !_mediaCurrentlyPlaying) return;
+            for (int i = 0; i < _eqBars.Length; i++)
+            {
+                _eqBars[i].Height = _eqRng.Next(3, 12);
+            }
+        }
+
+        private void SetVolumeFromMouse(double mouseX)
+        {
+            if (_volTrackBar == null) return;
+            double w = _volTrackBar.ActualWidth;
+            if (w <= 0) w = 88;
+            int pct = (int)Math.Round(Math.Max(0, Math.Min(100, (mouseX / w) * 100.0)));
+            AudioController.SetVolumePercent(pct);
+            UpdateMetricsUi();
+        }
+
+        public void ShowToast(string message)
+        {
+            if (_toastPill == null || _toastText == null) return;
+            _toastText.Text = message;
+            _toastPill.Background = _theme.Accent;
+            _toastPill.Visibility = Visibility.Visible;
+
+            if (_toastTimer != null) _toastTimer.Stop();
+            _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.4) };
+            _toastTimer.Tick += (s, e) => { _toastTimer.Stop(); _toastPill.Visibility = Visibility.Collapsed; };
+            _toastTimer.Start();
+        }
+
+        private static bool WindowMatchesPinned(WindowInfo w, PinnedAppItem p)
+        {
+            if (w == null || p == null) return false;
+            string pPath = (p.Path ?? "").Trim();
+            string wPath = (w.ExePath ?? "").Trim();
+            if (!string.IsNullOrEmpty(pPath) && !string.IsNullOrEmpty(wPath) &&
+                string.Equals(pPath, wPath, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            string pBase = System.IO.Path.GetFileNameWithoutExtension(pPath).ToLowerInvariant();
+            string wProc = (w.ProcessName ?? "").ToLowerInvariant();
+            if (string.IsNullOrEmpty(wProc)) return false;
+            if (pBase == wProc) return true;
+            if (pBase == "wt" && wProc == "windowsterminal") return true;
+            return false;
+        }
+
+        private void FocusOrRestoreWindow(IntPtr targetHwnd, bool allowMinimize = true)
+        {
+            if (targetHwnd == IntPtr.Zero) return;
+            IntPtr liveFg = GetLiveExternalForeground();
+            bool wasMinimized = NativeMethods.IsIconic(targetHwnd);
+            bool requestedMinimize = NativeMethods.ToggleWindowFocus(targetHwnd, liveFg, allowMinimize);
+
+            if (requestedMinimize)
+            {
+                if (NativeMethods.IsWindowOrOwnedActive(targetHwnd, _lastExternalFg))
+                    _lastExternalFg = IntPtr.Zero;
+
+                // Fallback to ShowWindowAsync(SW_MINIMIZE) ONLY if a stubborn app ignored WM_SYSCOMMAND(SC_MINIMIZE),
+                // then immediately refresh active indicator pill on the bar!
+                var minVerify = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
+                minVerify.Tick += (s, e) =>
+                {
+                    minVerify.Stop();
+                    if (!NativeMethods.IsIconic(targetHwnd))
+                        NativeMethods.ShowWindowAsync(targetHwnd, NativeMethods.SW_MINIMIZE);
+                    RefreshActiveWindows(true);
+                };
+                minVerify.Start();
+            }
+            else
+            {
+                _lastExternalFg = targetHwnd;
+                // If an elevated Admin game/app was strictly blocked by Windows UIPI from un-minimizing,
+                // automatically open Task View (Win+Tab) after 180ms so the user is never stuck!
+                var verifyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(wasMinimized ? 180 : 120) };
+                verifyTimer.Tick += (s, e) =>
+                {
+                    verifyTimer.Stop();
+                    if (wasMinimized && NativeMethods.IsIconic(targetHwnd))
+                    {
+                        ShowToast("🔒 Aplikasi berjalan sebagai Admin — membuka Task View");
+                        NativeMethods.OpenTaskView();
+                    }
+                    RefreshActiveWindows(true);
+                };
+                verifyTimer.Start();
+            }
+        }
+
+        private void RefreshActiveWindows(bool force)
+        {
+            if (_dockAppsPanel == null) return;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            IntPtr curFg = NativeMethods.GetForegroundWindow();
+            if (curFg != IntPtr.Zero && !IsOwnShellWindow(curFg)) _lastExternalFg = curFg;
+            var allWins = NativeMethods.GetOpenWindows(hwnd);
+
+            string pinSig = string.Join(",", _cfg.PinnedApps.Select(a => a.Name + "|" + a.Path));
+            string winSig = string.Join("|", allWins.Select(w => w.Handle.ToInt64() + ":" + (w.IsActive ? "1" : "0") + ":" + (w.IsMinimized ? "m" : "n")));
+            string combinedSig = pinSig + "||" + winSig;
+            if (!force && combinedSig == _lastWindowsSignature) return;
+            _lastWindowsSignature = combinedSig;
+
+            _dockAppsPanel.Children.Clear();
+            _dockSlots.Clear();
+            var matchedHandles = new HashSet<IntPtr>();
+
+            // 1. Unified Pinned Apps (with reorder Left/Right & dark-glass menu!)
+            if (_cfg.ShowPinnedApps)
+            {
+                for (int idx = 0; idx < _cfg.PinnedApps.Count; idx++)
+                {
+                    int indexCopy = idx;
+                    var appCopy = _cfg.PinnedApps[idx];
+                    var matchingWins = allWins.Where(w => WindowMatchesPinned(w, appCopy)).ToList();
+                    foreach (var mw in matchingWins) matchedHandles.Add(mw.Handle);
+
+                    bool isRunning = matchingWins.Count > 0;
+                    bool isActive = matchingWins.Any(w => w.IsActive);
+
+                    UIElement iconEl;
+                    var imgSrc = NativeMethods.GetFileIcon(appCopy.Path);
+                    if (imgSrc == null && matchingWins.Count > 0) imgSrc = matchingWins[0].Icon;
+                    if (imgSrc != null)
+                    {
+                        iconEl = new Image { Source = imgSrc, Width = 20, Height = 20, Stretch = Stretch.Uniform };
+                        RenderOptions.SetBitmapScalingMode(iconEl, BitmapScalingMode.HighQuality);
+                    }
+                    else
+                    {
+                        string fallbackGlyph = appCopy.Name.IndexOf("Terminal", StringComparison.OrdinalIgnoreCase) >= 0 ? "\uE756" : "\uE737";
+                        iconEl = UiHelpers.CreateGlyph(fallbackGlyph, 15.5, _theme.TextPrimary);
+                        ((TextBlock)iconEl).HorizontalAlignment = HorizontalAlignment.Center;
+                    }
+
+                    string badge = isActive ? "Aktif" : (isRunning ? matchingWins.Count + " Jendela" : "Pinned");
+                    var previewLines = isRunning
+                        ? matchingWins.Select(m => "• " + m.Title).Take(3).ToList()
+                        : new List<string> { "Klik: Buka · Klik Kanan: Atur Urutan / Unpin" };
+
+                    IntPtr previewHwnd = isRunning ? (matchingWins.FirstOrDefault(w => w.IsActive) ?? matchingWins[0]).Handle : IntPtr.Zero;
+                    string previewHeader = isRunning ? (matchingWins.FirstOrDefault(w => w.IsActive) ?? matchingWins[0]).Title : appCopy.Name;
+
+                    DockIconSlot slot = null;
+                    slot = CreateWaveIconSlot(iconEl, previewHeader, badge, previewLines, isRunning, isActive,
+                        () =>
+                        {
+                            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                            if (!isRunning || shift)
+                            {
+                                try { Process.Start(new ProcessStartInfo(appCopy.Path, appCopy.Args ?? "") { UseShellExecute = true }); } catch { }
+                            }
+                            else
+                            {
+                                IntPtr liveFg = GetLiveExternalForeground();
+                                var activeWin = matchingWins.FirstOrDefault(w => NativeMethods.IsWindowOrOwnedActive(w.Handle, liveFg));
+                                if (matchingWins.Count == 1)
+                                {
+                                    FocusOrRestoreWindow(matchingWins[0].Handle, true);
+                                }
+                                else if (activeWin != null)
+                                {
+                                    // If another non-minimized window of this app exists, cycle to it; otherwise minimize the active one!
+                                    int curIdx = matchingWins.IndexOf(activeWin);
+                                    WindowInfo nextOther = null;
+                                    for (int k = 1; k < matchingWins.Count; k++)
+                                    {
+                                        var cand = matchingWins[(curIdx + k) % matchingWins.Count];
+                                        if (!NativeMethods.IsIconic(cand.Handle)) { nextOther = cand; break; }
+                                    }
+                                    if (nextOther != null) FocusOrRestoreWindow(nextOther.Handle, false);
+                                    else FocusOrRestoreWindow(activeWin.Handle, true);
+                                }
+                                else
+                                {
+                                    var targetWin = matchingWins.FirstOrDefault(w => !NativeMethods.IsIconic(w.Handle)) ?? matchingWins[0];
+                                    FocusOrRestoreWindow(targetWin.Handle, false);
+                                }
+                            }
+                        },
+                        () =>
+                        {
+                            var menu = new List<GlassMenuItem>();
+                            menu.Add(new GlassMenuItem
+                            {
+                                Glyph = "\uE8A7",
+                                Label = "Buka Jendela Baru",
+                                OnClick = () => { try { Process.Start(new ProcessStartInfo(appCopy.Path, appCopy.Args ?? "") { UseShellExecute = true }); } catch { } }
+                            });
+                            if (indexCopy > 0)
+                            {
+                                menu.Add(new GlassMenuItem
+                                {
+                                    Glyph = "\uE76B",
+                                    Label = "Geser ke Kiri",
+                                    OnClick = () =>
+                                    {
+                                        var tmp = _cfg.PinnedApps[indexCopy - 1];
+                                        _cfg.PinnedApps[indexCopy - 1] = appCopy;
+                                        _cfg.PinnedApps[indexCopy] = tmp;
+                                        ConfigManager.Save(_cfg);
+                                        RefreshActiveWindows(true);
+                                    }
+                                });
+                            }
+                            if (indexCopy < _cfg.PinnedApps.Count - 1)
+                            {
+                                menu.Add(new GlassMenuItem
+                                {
+                                    Glyph = "\uE76C",
+                                    Label = "Geser ke Kanan",
+                                    OnClick = () =>
+                                    {
+                                        var tmp = _cfg.PinnedApps[indexCopy + 1];
+                                        _cfg.PinnedApps[indexCopy + 1] = appCopy;
+                                        _cfg.PinnedApps[indexCopy] = tmp;
+                                        ConfigManager.Save(_cfg);
+                                        RefreshActiveWindows(true);
+                                    }
+                                });
+                            }
+                            if (isRunning)
+                            {
+                                menu.Add(new GlassMenuItem
+                                {
+                                    Glyph = "\uE8BB",
+                                    Label = "Tutup Aplikasi",
+                                    IsDanger = true,
+                                    OnClick = () => { foreach (var mw in matchingWins) NativeMethods.PostMessage(mw.Handle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero); }
+                                });
+                            }
+                            menu.Add(new GlassMenuItem
+                            {
+                                Glyph = "\uE77A",
+                                Label = "Unpin dari Dock",
+                                IsDanger = true,
+                                OnClick = () =>
+                                {
+                                    _cfg.PinnedApps.Remove(appCopy);
+                                    ConfigManager.Save(_cfg);
+                                    RefreshActiveWindows(true);
+                                    ShowToast("✓ Unpin: " + appCopy.Name);
+                                }
+                            });
+                            OpenFlyout(new DarkGlassMenuFlyout(_theme, appCopy.Name, menu), GetAnchorX(slot.Wrapper));
+                        },
+                        () =>
+                        {
+                            if (isRunning)
+                            {
+                                var targetWin = matchingWins.FirstOrDefault(w => w.IsActive) ?? matchingWins[0];
+                                NativeMethods.PostMessage(targetWin.Handle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                            }
+                        },
+                        matchingWins.Count,
+                        previewHwnd,
+                        imgSrc,
+                        isRunning ? matchingWins : null);
+
+                    _dockSlots.Add(slot);
+                    _dockAppsPanel.Children.Add(slot.Wrapper);
+                }
+            }
+
+            // 2. Unpinned Running Apps (after clean separator, with Dark-Glass "Pin ke Dock" menu!)
+            if (_cfg.ShowActiveWindows)
+            {
+                var unpinned = allWins.Where(w => !matchedHandles.Contains(w.Handle)).Take(12).ToList();
+                if (unpinned.Count > 0)
+                {
+                    if (_cfg.ShowPinnedApps && _cfg.PinnedApps.Count > 0)
+                        _dockAppsPanel.Children.Add(UiHelpers.CreateSeparator(_theme));
+
+                    foreach (var w in unpinned)
+                    {
+                        var winCopy = w;
+                        UIElement iconEl;
+                        if (w.Icon != null)
+                        {
+                            iconEl = new Image { Source = w.Icon, Width = 20, Height = 20, Opacity = w.IsMinimized ? 0.55 : 1.0, Stretch = Stretch.Uniform };
+                            RenderOptions.SetBitmapScalingMode(iconEl, BitmapScalingMode.HighQuality);
+                        }
+                        else
+                        {
+                            iconEl = UiHelpers.CreateGlyph("\uE737", 14, _theme.TextSecondary);
+                            ((TextBlock)iconEl).HorizontalAlignment = HorizontalAlignment.Center;
+                        }
+
+                        string titleName = string.IsNullOrEmpty(w.ProcessName) ? w.Title : w.ProcessName;
+                        DockIconSlot slot = null;
+                        slot = CreateWaveIconSlot(iconEl, w.Title, w.IsActive ? "Aktif" : "Berjalan",
+                            new List<string> { w.Title, "Klik Kanan: Pin ke Dock / Tutup" }, true, w.IsActive,
+                            () => FocusOrRestoreWindow(winCopy.Handle),
+                            () =>
+                            {
+                                var menu = new List<GlassMenuItem>();
+                                if (!string.IsNullOrEmpty(winCopy.ExePath) && System.IO.File.Exists(winCopy.ExePath))
+                                {
+                                    menu.Add(new GlassMenuItem
+                                    {
+                                        Glyph = "\uE718",
+                                        Label = "Pin ke Dock",
+                                        OnClick = () =>
+                                        {
+                                            string nice = string.IsNullOrEmpty(winCopy.ProcessName)
+                                                ? System.IO.Path.GetFileNameWithoutExtension(winCopy.ExePath)
+                                                : winCopy.ProcessName;
+                                            _cfg.PinnedApps.Add(new PinnedAppItem { Name = nice, Path = winCopy.ExePath, Args = "" });
+                                            ConfigManager.Save(_cfg);
+                                            RefreshActiveWindows(true);
+                                            ShowToast("📌 Di-pin ke Dock: " + nice);
+                                        }
+                                    });
+                                }
+                                menu.Add(new GlassMenuItem
+                                {
+                                    Glyph = "\uE8BB",
+                                    Label = "Tutup Jendela",
+                                    IsDanger = true,
+                                    OnClick = () => NativeMethods.PostMessage(winCopy.Handle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero)
+                                });
+                                OpenFlyout(new DarkGlassMenuFlyout(_theme, titleName, menu), GetAnchorX(slot.Wrapper));
+                            },
+                            () => NativeMethods.PostMessage(winCopy.Handle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero),
+                            0,
+                            winCopy.Handle,
+                            w.Icon);
+
+                        _dockSlots.Add(slot);
+                        _dockAppsPanel.Children.Add(slot.Wrapper);
+                    }
+                }
+            }
+        }
+
+        private string GetFormattedTimerText()
+        {
+            int secs = _isStopwatchMode ? _stopwatchSeconds : _pomoSeconds;
+            int h = secs / 3600;
+            int m = (secs % 3600) / 60;
+            int s = secs % 60;
+            return h > 0 ? string.Format("{0:00}:{1:00}:{2:00}", h, m, s) : string.Format("{0:00}:{1:00}", m, s);
+        }
+
+        private void UpdateTimerCardText()
+        {
+            if (_mediaTitleTb == null || _mediaSubTb == null) return;
+            string modeLbl = _isStopwatchMode ? "Stopwatch" : (_pomoBreakMode ? "Istirahat" : "Focus");
+            _mediaTitleTb.Text = modeLbl + " · " + GetFormattedTimerText();
+            _mediaSubTb.Text = _timerRunning ? "Sedang berjalan..." : "Klik kanan: Atur Timer";
+            if (_mediaThumbWrap != null) _mediaThumbWrap.Visibility = Visibility.Collapsed;
+        }
+
+        private void ApplyMediaCardGradient(Color? dominant)
+        {
+            if (_mediaCard == null) return;
+            var grad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            if (dominant.HasValue)
+            {
+                var c = dominant.Value;
+                var cDark = Color.FromRgb((byte)(c.R * 0.45), (byte)(c.G * 0.45), (byte)(c.B * 0.45));
+                var cMid = Color.FromRgb((byte)(c.R * 0.72), (byte)(c.G * 0.72), (byte)(c.B * 0.72));
+                grad.GradientStops.Add(new GradientStop(c, 0.0));
+                grad.GradientStops.Add(new GradientStop(cMid, 0.55));
+                grad.GradientStops.Add(new GradientStop(cDark, 1.0));
+            }
+            else
+            {
+                grad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#D97706"), 0.0));
+                grad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#B45309"), 0.55));
+                grad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#78350F"), 1.0));
+            }
+            grad.Freeze();
+            _mediaCard.Background = grad;
+        }
+
+        private void TogglePeekSystemTray()
+        {
+            _peekingTray = !_peekingTray;
+            if (_peekTimer != null) { _peekTimer.Stop(); _peekTimer = null; }
+
+            if (_peekingTray)
+            {
+                NativeMethods.SetNativeTaskbarVisible(true);
+                PositionBar();
+                if (_trayPeekBtn != null)
+                {
+                    _trayPeekBtn.Background = _theme.AccentSoft;
+                    _trayPeekBtn.BorderBrush = _theme.Accent;
+                }
+                ShowToast("▲ System Tray & Taskbar dibuka (otomatis tutup 15 dtk)");
+                _peekTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+                _peekTimer.Tick += (s, e) =>
+                {
+                    if (_peekingTray) TogglePeekSystemTray();
+                };
+                _peekTimer.Start();
+            }
+            else
+            {
+                if (_cfg.HideNativeTaskbar) NativeMethods.SetNativeTaskbarVisible(false);
+                PositionBar();
+                if (_trayPeekBtn != null)
+                {
+                    _trayPeekBtn.Background = _theme.PillBg;
+                    _trayPeekBtn.BorderBrush = _theme.IsDark ? AuraTheme.BrushFromHex("#1AFFFFFF") : AuraTheme.BrushFromHex("#38FFFFFF");
+                }
+            }
+        }
+
+        private void OnFastTick(object sender, EventArgs e)
+        {
+            UpdateClock();
+
+            // Persistent daily Screen Time tracker (rolls over at midnight, saves gently every 60s)
+            string todayKey = DateTime.Today.ToString("yyyy-MM-dd");
+            if (_cfg.ScreenTimeDate != todayKey)
+            {
+                _cfg.ScreenTimeDate = todayKey;
+                _cfg.ScreenTimeSeconds = 0;
+            }
+            _cfg.ScreenTimeSeconds++;
+            _screenTimeSaveCounter++;
+            if (_screenTimeSaveCounter >= 60)
+            {
+                _screenTimeSaveCounter = 0;
+                ConfigManager.Save(_cfg);
+            }
+
+            // Gentle once-per-prayer toast notification when a prayer time arrives
+            if (_cfg.ShowPrayerTimes && _monitor.PrayerTimes != null && _monitor.PrayerTimes.Loaded && _monitor.PrayerTimes.Timings != null)
+            {
+                var nowTod = DateTime.Now.TimeOfDay;
+                foreach (var kv in _monitor.PrayerTimes.Timings)
+                {
+                    double diffSec = (nowTod - kv.Value).TotalSeconds;
+                    if (diffSec >= 0 && diffSec < 55)
+                    {
+                        string key = todayKey + "|" + kv.Key;
+                        if (_lastNotifiedPrayerKey != key)
+                        {
+                            _lastNotifiedPrayerKey = key;
+                            ShowToast(string.Format("🕌 Masuk waktu {0} ({1:00}:{2:00})", kv.Key, kv.Value.Hours, kv.Value.Minutes));
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (_timerRunning)
+            {
+                if (_isStopwatchMode)
+                {
+                    _stopwatchSeconds++;
+                }
+                else
+                {
+                    _pomoSeconds--;
+                    if (_pomoSeconds <= 0)
+                    {
+                        _timerRunning = false;
+                        _pomoBreakMode = !_pomoBreakMode;
+                        _pomoSeconds = _pomoBreakMode ? (5 * 60) : (25 * 60);
+                        ShowToast(_pomoBreakMode ? "🎉 Fokus selesai! Istirahat 5 menit." : "⚡ Istirahat selesai! Siap fokus.");
+                    }
+                }
+                UpdateTimerCardText();
+            }
+
+            // Always keep native Windows taskbar suppressed unless user explicitly peeks System Tray!
+            // (Prevents fullscreen games / UAC / Win-key from resurrecting the old taskbar.)
+            if (_cfg.HideNativeTaskbar && !_peekingTray)
+                NativeMethods.SetNativeTaskbarVisible(false);
+
+            if (_cfg.AutoHideFullscreen)
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                bool isFs = NativeMethods.IsFullscreenAppActive(hwnd);
+                if (isFs && !_hiddenByFullscreen)
+                {
+                    _hiddenByFullscreen = true;
+                    _hoverPreview.HidePreview();
+                    if (_livePreview != null) _livePreview.HideImmediate();
+                    Visibility = Visibility.Hidden;
+                }
+                else if (!isFs && _hiddenByFullscreen)
+                {
+                    _hiddenByFullscreen = false;
+                    if (_cfg.HideNativeTaskbar && !_peekingTray) NativeMethods.SetNativeTaskbarVisible(false);
+                    PositionBar();
+                    if (!_dodgedHidden)
+                    {
+                        Visibility = Visibility.Visible;
+                        Topmost = false;
+                        Topmost = true;
+                    }
+                }
+            }
+            else if (_hiddenByFullscreen)
+            {
+                _hiddenByFullscreen = false;
+                if (!_dodgedHidden) Visibility = Visibility.Visible;
+            }
+
+            if (Visibility == Visibility.Visible)
+            {
+                RefreshActiveWindows(false);
+            }
+        }
+
+        private void OnMetricsTick(object sender, EventArgs e)
+        {
+            if (_cfg.HideNativeTaskbar && !_peekingTray)
+                NativeMethods.SetNativeTaskbarVisible(false);
+
+            // Auto-track native Windows taskbar visibility/auto-hide transitions so AuraBar NEVER overlaps Shell_TrayWnd!
+            int curTrayPx = (!_cfg.HideNativeTaskbar && _cfg.Position == "Bottom")
+                ? NativeMethods.GetVisibleNativeTaskbarBottomPx()
+                : 0;
+            if (curTrayPx != _lastNativeTrayPx)
+            {
+                _lastNativeTrayPx = curTrayPx;
+                PositionBar();
+                UpdateFrostClip(true);
+                if (_desktopWidget != null) _desktopWidget.ApplyTheme(_theme);
+            }
+
+            _metricsTickCount++;
+            // Check wallpaper change every 4 seconds (lightweight mtime check)
+            if (_metricsTickCount % 2 == 0)
+            {
+                string sig = LiquidGlassRenderer.GetCurrentWallpaperSignature();
+                if (sig != _lastWallpaperSig)
+                {
+                    HandleWallpaperChanged(true);
+                }
+            }
+
+            // Periodic gentle memory trim every 5 minutes if WorkingSet > 85 MB
+            if (_metricsTickCount % 30 == 0 && _cfg.AutoDayNightTheme)
+            {
+                CheckAutoDayNightTheme();
+            }
+            if (_metricsTickCount >= 150)
+            {
+                _metricsTickCount = 0;
+                try
+                {
+                    using (var curProc = Process.GetCurrentProcess())
+                    {
+                        if (curProc.WorkingSet64 > 85L * 1024L * 1024L)
+                            NativeMethods.TrimMemory();
+                    }
+                }
+                catch { }
+            }
+
+            // Keep background metrics, Weather/Prayer sync, and Battery Guardian alive even when Smart-Dodged (only pause during fullscreen apps/games)
+            if (_hiddenByFullscreen) return;
+
+            _monitor.UpdateMetrics();
+            _monitor.RefreshWeatherIfNeeded(_cfg.WeatherCity);
+            _monitor.RefreshPrayerTimesIfNeeded(_cfg.WeatherCity);
+
+            // Smart Battery Guardian (low <=20% unplugged alert + full 100% transition alert, zero startup spam)
+            if (_monitor.HasBattery)
+            {
+                int pct = _monitor.BatteryPercent;
+                bool chg = _monitor.IsCharging;
+                if (!chg && pct <= 20 && !_lowBatWarned)
+                {
+                    _lowBatWarned = true;
+                    ShowToast("🔋 Baterai lemah (" + pct + "%) — sambungkan charger");
+                }
+                else if (chg || pct > 25)
+                {
+                    _lowBatWarned = false;
+                }
+
+                if (chg && pct >= 100 && _lastBatteryPct >= 0 && _lastBatteryPct < 100 && !_fullBatWarned)
+                {
+                    _fullBatWarned = true;
+                    ShowToast("⚡ Baterai penuh 100% — charger bisa dicabut agar awet");
+                }
+                else if (!chg || pct < 96)
+                {
+                    _fullBatWarned = false;
+                }
+                _lastBatteryPct = pct;
+            }
+
+            if (Visibility != Visibility.Visible) return;
+
+            UpdateMetricsUi();
+            UpdateWeatherUi();
+            if (_cfg.ShowMedia) RefreshMediaAsync();
+        }
+
+        private async void RefreshMediaAsync()
+        {
+            if (_mediaTitleTb == null) return;
+            try
+            {
+                var info = await SystemMonitor.GetMediaStateAsync();
+                if (info.HasMedia && !_timerRunning)
+                {
+                    _mediaCurrentlyPlaying = info.IsPlaying;
+                    _mediaTitleTb.Text = info.Title;
+                    _mediaSubTb.Text = string.IsNullOrEmpty(info.Artist) ? (info.IsPlaying ? "Sedang diputar" : "Dijeda") : info.Artist;
+                    _playPauseGlyph.Text = info.IsPlaying ? "\uE769" : "\uE768";
+                    if (_prevMediaBtn != null) _prevMediaBtn.Visibility = Visibility.Visible;
+
+                    if (info.DominantColor != _lastMediaBgColor)
+                    {
+                        _lastMediaBgColor = info.DominantColor;
+                        ApplyMediaCardGradient(info.DominantColor);
+                    }
+
+                    if (_mediaThumbWrap != null && _mediaThumbImg != null)
+                    {
+                        if (info.Thumbnail != null)
+                        {
+                            _mediaThumbImg.Source = info.Thumbnail;
+                            _mediaThumbWrap.Visibility = Visibility.Visible;
+                        }
+                        else
+                        {
+                            _mediaThumbWrap.Visibility = Visibility.Collapsed;
+                        }
+                    }
+
+                    if (_mediaCurrentlyPlaying)
+                    {
+                        if (_eqStack != null) _eqStack.Visibility = Visibility.Visible;
+                        if (!_eqTimer.IsEnabled) _eqTimer.Start();
+                    }
+                    else
+                    {
+                        _eqTimer.Stop();
+                        if (_eqStack != null) _eqStack.Visibility = Visibility.Collapsed;
+                    }
+                }
+                else
+                {
+                    _mediaCurrentlyPlaying = false;
+                    _eqTimer.Stop();
+                    if (_eqStack != null) _eqStack.Visibility = Visibility.Collapsed;
+                    if (_prevMediaBtn != null) _prevMediaBtn.Visibility = Visibility.Collapsed;
+                    if (_lastMediaBgColor != null)
+                    {
+                        _lastMediaBgColor = null;
+                        ApplyMediaCardGradient(null);
+                    }
+                    UpdateTimerCardText();
+                    _playPauseGlyph.Text = _timerRunning ? "\uE769" : "\uE768";
+                }
+            }
+            catch { }
+        }
+
+        private void UpdateClock()
+        {
+            if (_clockMainText == null) return;
+            var now = DateTime.Now;
+            var idCulture = CultureInfo.GetCultureInfo("id-ID");
+            _clockMainText.Text = now.ToString("HH:mm");
+            _clockSecText.Text = _cfg.ShowClockSeconds ? (":" + now.ToString("ss")) : "";
+            _clockSecText.Visibility = _cfg.ShowClockSeconds ? Visibility.Visible : Visibility.Collapsed;
+            _clockDateText.Text = now.ToString("ddd dd MMM", idCulture);
+        }
+
+        private void UpdateWeatherUi()
+        {
+            if (_weatherCard == null || _monitor.Weather == null) return;
+            var w = _monitor.Weather;
+            _weatherTempTb.Text = w.TempC;
+            _weatherCondTb.Text = w.Condition;
+            _weatherCityTb.Text = w.City;
+        }
+
+        private void UpdateMetricsUi()
+        {
+            if (_volPctText != null && _volFillBar != null)
+            {
+                bool muted = AudioController.IsMuted();
+                int vol = AudioController.GetVolumePercent();
+                _volGlyph.Text = muted || vol == 0 ? "\uE74F" : (vol < 45 ? "\uE993" : "\uE767");
+                _volPctText.Text = muted ? "Mute" : (vol + "%");
+                _volFillBar.Width = muted ? 0 : (vol / 100.0) * 88.0;
+            }
+
+            if (_volMixerGlyph != null)
+            {
+                bool muted = AudioController.IsMuted();
+                int vol = AudioController.GetVolumePercent();
+                _volMixerGlyph.Text = muted || vol == 0 ? "\uE74F" : (vol < 45 ? "\uE993" : "\uE767");
+                _volMixerGlyph.Foreground = muted ? AuraTheme.BrushFromHex("#F87171") : _theme.TextPrimary;
+            }
+
+            if (_wifiGlyph != null)
+            {
+                _wifiGlyph.Text = _monitor.IsOnline ? "\uE701" : "\uEB5E";
+                _wifiGlyph.Foreground = _monitor.IsOnline ? _theme.Accent : AuraTheme.BrushFromHex("#F87171");
+            }
+
+            if (_cpuFill != null && _ramFill != null)
+            {
+                double cpu = Math.Max(0, Math.Min(100, _monitor.CpuPercent));
+                double ram = Math.Max(0, Math.Min(100, _monitor.RamPercent));
+                _cpuPctText.Text = string.Format("{0:0}%", cpu);
+                _cpuFill.Width = Math.Max(3, (cpu / 100.0) * 34.0);
+                _ramPctText.Text = string.Format("{0:0}%", ram);
+                _ramFill.Width = Math.Max(3, (ram / 100.0) * 34.0);
+                _ramFill.Background = ram >= 88 ? AuraTheme.BrushFromHex("#F87171")
+                                    : ram >= 75 ? AuraTheme.BrushFromHex("#FBBF24")
+                                    : AuraTheme.BrushFromHex("#22C55E");
+            }
+
+            if (_batGlyph != null && _batPctText != null)
+            {
+                if (_monitor.HasBattery)
+                {
+                    int b = _monitor.BatteryPercent;
+                    _batPctText.Text = b + "%";
+                    _batGlyph.Text = _monitor.IsCharging ? "\uEBAB" : (b <= 20 ? "\uE851" : "\uE83F");
+                    _batGlyph.Foreground = _monitor.IsCharging ? AuraTheme.BrushFromHex("#38BDF8")
+                                         : b <= 20 ? AuraTheme.BrushFromHex("#F87171")
+                                         : AuraTheme.BrushFromHex("#22C55E");
+                }
+                else
+                {
+                    _batPctText.Text = "AC";
+                    _batGlyph.Text = "\uE83F";
+                }
+            }
+        }
+
+        private double GetAnchorX(FrameworkElement el)
+        {
+            try
+            {
+                var pt = el.TransformToAncestor(this).Transform(new Point(el.ActualWidth / 2.0, 0));
+                return Left + pt.X;
+            }
+            catch { return Left + Width / 2.0; }
+        }
+
+        private void OpenFlyout(GlassFlyoutBase flyout, double anchorX)
+        {
+            CancelPendingPreview();
+            _hoverPreview.HidePreview();
+            if (_livePreview != null) _livePreview.HideImmediate();
+            Type incomingType = flyout.GetType();
+
+            if (_lastClosedFlyoutType == incomingType && (DateTime.Now - _lastFlyoutClosedAt).TotalMilliseconds < 280)
+            {
+                _lastClosedFlyoutType = null;
+                return;
+            }
+
+            if (_activeFlyout != null)
+            {
+                bool same = _activeFlyout.GetType() == incomingType;
+                try { _activeFlyout.Close(); } catch { }
+                _activeFlyout = null;
+                if (same) return;
+            }
+
+            _activeFlyout = flyout;
+            flyout.Closed += (s, e) =>
+            {
+                if (_activeFlyout == flyout)
+                {
+                    _activeFlyout = null;
+                    _lastClosedFlyoutType = incomingType;
+                    _lastFlyoutClosedAt = DateTime.Now;
+                }
+            };
+            flyout.ShowNearAnchor(this, anchorX, _cfg.Position == "Top");
+        }
+
+        private void OpenCommandPalette(double anchorX)
+        {
+            OpenFlyout(new CommandPaletteFlyout(_theme, _cfg, _monitor, ApplyAllSettings, ShowToast,
+                () => OpenFlyout(new ClipboardHistoryFlyout(_theme, _clipboardHistory, ShowToast), Left + 240),
+                () => OpenTimerFlyout(Left + Width - 220),
+                TogglePeekSystemTray,
+                () => OpenFlyout(new VolumeMixerFlyout(_theme, UpdateMetricsUi), Left + 160),
+                () => OpenFlyout(new PrayerTimesFlyout(_theme, _monitor, _cfg, () => _monitor.RefreshPrayerTimesIfNeeded(_cfg.WeatherCity, true)), Left + Width / 2.0)), anchorX);
+        }
+
+        private void OpenTimerFlyout(double anchorX)
+        {
+            OpenFlyout(new TimerFocusFlyout(
+                _theme,
+                GetFormattedTimerText,
+                () => _timerRunning,
+                () => _isStopwatchMode,
+                (secs, isBreak) => { _isStopwatchMode = false; _pomoBreakMode = isBreak; _pomoSeconds = secs; _timerRunning = false; UpdateTimerCardText(); },
+                () => { _timerRunning = !_timerRunning; UpdateTimerCardText(); },
+                () => { _timerRunning = false; if (_isStopwatchMode) _stopwatchSeconds = 0; else _pomoSeconds = _pomoBreakMode ? (5 * 60) : (25 * 60); UpdateTimerCardText(); },
+                (toStopwatch) => { _isStopwatchMode = toStopwatch; _timerRunning = false; UpdateTimerCardText(); OpenTimerFlyout(anchorX); }
+            ), anchorX);
+        }
+
+        private void ApplyLiveStyleOnly()
+        {
+            if (_dockBorder == null) return;
+            _theme = AuraTheme.Get(_cfg.Theme, _cfg.AccentHex, _cfg.OpacityPercent);
+            double radius = (DockHeight / 2.0) * (_cfg.CornerRadiusPercent / 100.0);
+            _dockBorder.CornerRadius = new CornerRadius(radius);
+            if (_tintLayer != null) _tintLayer.Background = _theme.BarBackground;
+            UpdateFrostClip();
+            if (_desktopWidget != null) _desktopWidget.UpdateTintOnly(_theme);
+        }
+
+        private void OpenSettingsFlyout(double anchorX)
+        {
+            OpenFlyout(new SettingsFlyout(_theme, _cfg, ApplyAllSettings, ApplyLiveStyleOnly, ExitApp, CheckAutoDayNightTheme), anchorX);
+        }
+
+        private double GetMouseAnchorX()
+        {
+            try
+            {
+                double dpi = GetDpiScale();
+                return System.Windows.Forms.Control.MousePosition.X / (dpi > 0 ? dpi : 1.0);
+            }
+            catch { return Left + Width / 2.0; }
+        }
+
+        private void SyncDesktopWidget()
+        {
+            try
+            {
+                if (_cfg.ShowDesktopWidget)
+                {
+                    if (_desktopWidget == null)
+                    {
+                        _desktopWidget = new DesktopWidgetWindow(
+                            _theme,
+                            _cfg,
+                            _monitor,
+                            () =>
+                            {
+                                _cfg.ShowDesktopWidget = false;
+                                ConfigManager.Save(_cfg);
+                                SyncDesktopWidget();
+                                ShowToast("HUD Wallpaper disembunyikan (aktifkan di Pengaturan)");
+                            },
+                            () => OpenFlyout(new WeatherForecastFlyout(_theme, _cfg, _monitor, ShowToast, UpdateWeatherUi), GetMouseAnchorX()),
+                            () => OpenFlyout(new CalendarAgendaFlyout(_theme, _cfg), GetMouseAnchorX()),
+                            () => OpenFlyout(new SystemStatsFlyout(_theme, _monitor, _cfg), GetMouseAnchorX()),
+                            () => OpenTimerFlyout(GetMouseAnchorX()),
+                            GetFormattedTimerText,
+                            () => _timerRunning,
+                            () => { _timerRunning = !_timerRunning; UpdateTimerCardText(); },
+                            msg => { RefreshActiveWindows(true); ShowToast(msg); });
+                        _desktopWidget.SetOwnerBarHwnd(new WindowInteropHelper(this).Handle);
+                        _desktopWidget.Show();
+                    }
+                    else
+                    {
+                        _desktopWidget.SetOwnerBarHwnd(new WindowInteropHelper(this).Handle);
+                        _desktopWidget.ApplyTheme(_theme);
+                        if (!_desktopWidget.IsVisible) _desktopWidget.Show();
+                    }
+                }
+                else if (_desktopWidget != null)
+                {
+                    try { _desktopWidget.Close(); } catch { }
+                    _desktopWidget = null;
+                }
+            }
+            catch (Exception ex) { Log.Error("SyncDesktopWidget", ex); }
+        }
+
+        private bool _applyingAutoDayNight;
+        private void CheckAutoDayNightTheme()
+        {
+            if (!_cfg.AutoDayNightTheme || _applyingAutoDayNight) return;
+            _applyingAutoDayNight = true;
+            try
+            {
+                int hr = DateTime.Now.Hour;
+                bool isDay = (hr >= 6 && hr < 18);
+                string targetId = isDay ? "mist" : "obsidian";
+                StudioThemePreset target = null;
+                foreach (var p in WallpaperStudio.Presets)
+                {
+                    if (p.Id == targetId) { target = p; break; }
+                }
+                if (target == null) return;
+                if (string.Equals(_cfg.Theme, target.BarTheme, StringComparison.OrdinalIgnoreCase)) return;
+
+                string wpPath = WallpaperStudio.EnsurePresetWallpaperFile(target.Id);
+                WallpaperStudio.ApplyWallpaperEverywhere(wpPath);
+                _cfg.Theme = target.BarTheme;
+                _cfg.AccentName = target.Name;
+                _cfg.AccentHex = target.AccentHex;
+                _cfg.OpacityPercent = target.OpacityPercent;
+                _cfg.AutoSyncWallpaperAccent = false;
+                ConfigManager.Save(_cfg);
+                ApplyAllSettings();
+                ShowToast(isDay ? "☀️ Auto Tema Siang: Soft Mist Light" : "🌙 Auto Tema Malam: Obsidian Matte");
+            }
+            catch { }
+            finally { _applyingAutoDayNight = false; }
+        }
+
+        private void ApplyAllSettings()
+        {
+            string curWallSig = LiquidGlassRenderer.GetCurrentWallpaperSignature();
+            if (curWallSig != _lastWallpaperSig)
+            {
+                _lastWallpaperSig = curWallSig;
+                _lastRefractSig = "";
+                LiquidGlassRenderer.ReleaseWallpaperCache();
+                RefreshWallpaperStripCache();
+            }
+            _theme = AuraTheme.Get(_cfg.Theme, _cfg.AccentHex, _cfg.OpacityPercent);
+            BuildUi();
+            PositionBar();
+            ApplyWorkAreaAndTaskbar();
+            UpdateClock();
+            UpdateMetricsUi();
+            UpdateWeatherUi();
+            RefreshActiveWindows(true);
+            RefreshMediaAsync();
+            SyncDesktopWidget();
+        }
+
+        private void OnSmartDodgeTick(object sender, EventArgs e)
+        {
+            if (!_cfg.SmartDodgeBar || _hiddenByFullscreen) return;
+            try
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                var hudHwnd = _desktopWidget != null ? new WindowInteropHelper(_desktopWidget).Handle : IntPtr.Zero;
+                bool atBottom = (_cfg.Position == "Bottom");
+                double dpi = GetDpiScale();
+                int sh = System.Windows.Forms.Screen.PrimaryScreen.Bounds.Height;
+                int barZonePx = (int)Math.Ceiling((DockHeight + 16) * dpi);
+
+                var cur = System.Windows.Forms.Cursor.Position;
+                bool edgeTrigger = atBottom ? (cur.Y >= sh - 4) : (cur.Y <= 3);
+                bool insideBarBand = atBottom ? (cur.Y >= sh - barZonePx) : (cur.Y <= barZonePx);
+
+                bool keepVisible = (_activeFlyout != null)
+                    || _peekingTray
+                    || edgeTrigger
+                    || (!_dodgedHidden && insideBarBand)
+                    || !NativeMethods.IsWindowOverlappingBarEdge(hwnd, hudHwnd, atBottom, barZonePx);
+
+                if (keepVisible)
+                {
+                    _dodgeHideTicks = 0;
+                    if (_dodgedHidden)
+                    {
+                        _dodgedHidden = false;
+                        Visibility = Visibility.Visible;
+                        if (_dockBorder != null)
+                        {
+                            var tt = new TranslateTransform(0, atBottom ? 14 : -14);
+                            _dockBorder.RenderTransform = tt;
+                            _dockBorder.Opacity = 0.0;
+                            var dur = TimeSpan.FromMilliseconds(150);
+                            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                            tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(atBottom ? 14 : -14, 0, dur) { EasingFunction = ease });
+                            _dockBorder.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = ease });
+                        }
+                    }
+                }
+                else if (!_dodgedHidden)
+                {
+                    _dodgeHideTicks++;
+                    if (_dodgeHideTicks >= 3) // ~390ms gentle grace delay before dodging
+                    {
+                        _dodgedHidden = true;
+                        CancelPendingPreview();
+                        _hoverPreview.HidePreview();
+                        if (_livePreview != null) _livePreview.HideImmediate();
+                        Visibility = Visibility.Hidden;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void ApplyWorkAreaAndTaskbar()
+        {
+            NativeMethods.SetNativeTaskbarVisible(!_cfg.HideNativeTaskbar);
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            if (_cfg.SmartDodgeBar)
+            {
+                NativeMethods.UnregisterAppBar();
+                if (_dodgeTimer != null && !_dodgeTimer.IsEnabled) _dodgeTimer.Start();
+            }
+            else
+            {
+                if (_dodgeTimer != null && _dodgeTimer.IsEnabled) _dodgeTimer.Stop();
+                _dodgeHideTicks = 0;
+                if (_dodgedHidden)
+                {
+                    _dodgedHidden = false;
+                    if (!_hiddenByFullscreen) Visibility = Visibility.Visible;
+                }
+                double dpi = GetDpiScale();
+                bool atBottom = (_cfg.Position == "Bottom");
+                // When Windows taskbar Auto-Hide is OFF, Explorer ALREADY reserves the 48 DIP bottom band even when visually hidden.
+                // Do NOT stack a second AppBar on top of it (which would double-shrink WorkArea & destabilize maximized apps!).
+                bool explorerAlreadyReservesBottom = atBottom && _cfg.HideNativeTaskbar && !NativeMethods.IsNativeTaskbarAutoHide();
+                if (explorerAlreadyReservesBottom)
+                {
+                    NativeMethods.UnregisterAppBar();
+                }
+                else
+                {
+                    int reservedPx = (int)Math.Ceiling((DockHeight + 10) * dpi);
+                    NativeMethods.RegisterAndReserveAppBar(hwnd, atBottom, reservedPx);
+                }
+            }
+            PositionBar();
+            UpdateFrostClip();
+
+            // Re-check once after 350ms in case Explorer is still sliding Shell_TrayWnd into place
+            if (!_cfg.HideNativeTaskbar && _cfg.Position == "Bottom")
+            {
+                var settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+                settle.Tick += (s, e) =>
+                {
+                    settle.Stop();
+                    _lastNativeTrayPx = NativeMethods.GetVisibleNativeTaskbarBottomPx();
+                    PositionBar();
+                    UpdateFrostClip(true);
+                    if (_desktopWidget != null) _desktopWidget.ApplyTheme(_theme);
+                };
+                settle.Start();
+            }
+        }
+
+        private void SetupTrayIcon()
+        {
+            try
+            {
+                System.Drawing.Icon appIcon = System.Drawing.SystemIcons.Application;
+                try
+                {
+                    string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                    if (!string.IsNullOrEmpty(exePath) && System.IO.File.Exists(exePath))
+                    {
+                        var extracted = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
+                        if (extracted != null) appIcon = extracted;
+                    }
+                }
+                catch { }
+
+                _trayIcon = new System.Windows.Forms.NotifyIcon
+                {
+                    Icon = appIcon,
+                    Text = "ZarkaShell — by Zarka Studio",
+                    Visible = true
+                };
+
+                var menu = new System.Windows.Forms.ContextMenuStrip();
+                menu.Items.Add("Smart Search & Perintah (Alt+Space)", null, (s, e) => Dispatcher.Invoke(() => { Visibility = Visibility.Visible; OpenCommandPalette(Left + 210); }));
+                menu.Items.Add("Riwayat Clipboard", null, (s, e) => Dispatcher.Invoke(() => { Visibility = Visibility.Visible; OpenFlyout(new ClipboardHistoryFlyout(_theme, _clipboardHistory, ShowToast), Left + 250); }));
+                menu.Items.Add("Tampilkan / Sembunyikan Bar", null, (s, e) => Dispatcher.Invoke(() => { Visibility = (Visibility == Visibility.Visible) ? Visibility.Hidden : Visibility.Visible; }));
+                menu.Items.Add("Tampilkan / Sembunyikan Widget Desktop", null, (s, e) => Dispatcher.Invoke(() =>
+                {
+                    _cfg.ShowDesktopWidget = !_cfg.ShowDesktopWidget;
+                    ConfigManager.Save(_cfg);
+                    SyncDesktopWidget();
+                }));
+                menu.Items.Add("Pindah Posisi (Atas / Bawah)", null, (s, e) => Dispatcher.Invoke(() =>
+                {
+                    _cfg.Position = (_cfg.Position == "Top") ? "Bottom" : "Top";
+                    ConfigManager.Save(_cfg);
+                    ApplyAllSettings();
+                }));
+                menu.Items.Add("Pengaturan & Tema", null, (s, e) => Dispatcher.Invoke(() => { Visibility = Visibility.Visible; OpenSettingsFlyout(Left + Width - 180); }));
+                menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+                menu.Items.Add("Keluar ZarkaShell", null, (s, e) => Dispatcher.Invoke(ExitApp));
+
+                _trayIcon.ContextMenuStrip = menu;
+                _trayIcon.DoubleClick += (s, e) => Dispatcher.Invoke(() => { Visibility = Visibility.Visible; Activate(); });
+            }
+            catch { }
+        }
+
+        public void ExitApp()
+        {
+            // Restore native Windows desktop icons cleanly when user explicitly exits AuraBar
+            try { NativeMethods.SetDesktopIconsVisible(true); } catch { }
+            CleanupAndRestore();
+            Application.Current.Shutdown();
+        }
+
+        private bool _cleanedUp;
+        public void CleanupAndRestore()
+        {
+            if (_cleanedUp) return;
+            _cleanedUp = true;
+
+            try { ConfigManager.Save(_cfg); } catch { }
+            try { StopWaveSpring(); } catch { }
+            try { CancelPendingPreview(); } catch { }
+            try { if (_peekTimer != null) _peekTimer.Stop(); } catch { }
+            try { _fastTimer.Stop(); } catch { }
+            try { _metricsTimer.Stop(); } catch { }
+            try { _eqTimer.Stop(); } catch { }
+            try { if (_dodgeTimer != null) _dodgeTimer.Stop(); } catch { }
+            try { if (_hoverPreview != null) _hoverPreview.Close(); } catch { }
+            try { if (_livePreview != null) _livePreview.Close(); } catch { }
+            try { LiquidGlassRenderer.ReleaseWallpaperCache(); } catch { }
+            try { if (_desktopWidget != null) { _desktopWidget.Close(); _desktopWidget = null; } } catch { }
+            try
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    NativeMethods.UnregisterHotKey(hwnd, HOTKEY_SEARCH_ID);
+                    NativeMethods.RemoveClipboardFormatListener(hwnd);
+                }
+                if (_hwndSource != null) { _hwndSource.RemoveHook(WndProcHook); _hwndSource = null; }
+            }
+            catch { }
+            try { AudioController.ResetAudioCache(); } catch { }
+            try { SystemEvents.DisplaySettingsChanged -= OnDisplayChanged; } catch { }
+            try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
+            try { SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged; } catch { }
+            try { SystemEvents.SessionEnding -= OnSessionEnding; } catch { }
+            try { NativeMethods.SetKeepAwake(false); } catch { }
+            try { NativeMethods.UnregisterAppBar(); } catch { }
+            try { NativeMethods.SetNativeTaskbarVisible(true); } catch { }
+            try
+            {
+                if (_trayIcon != null)
+                {
+                    _trayIcon.Visible = false;
+                    _trayIcon.Dispose();
+                    _trayIcon = null;
+                }
+            }
+            catch { }
+        }
+    }
+}

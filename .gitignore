@@ -1,0 +1,7 @@
+dist/
+release/
+wallpapers/
+*.tmp
+*.log
+*.pdb
+.vs/
