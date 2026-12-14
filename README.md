@@ -20,6 +20,7 @@
 - **Smart Dodge Mode:** Otomatis mundur saat tertutup jendela maksimal & muncul kembali saat kursor menyentuh tepi layar.
 - **Tahan Game Fullscreen & `Win + D`:** Otomatis bersembunyi saat bermain game fullscreen dan tetap tampil sempurna di atas desktop saat menekan `Win + D`.
 - **Smart Battery Guardian:** Pengingat otomatis saat baterai ≤ 20% dan saat baru mencapai 100%.
+- **Auto-Updater GitHub Releases:** Mengecek rilis terbaru otomatis di latar belakang, mendukung update 1-klik atau otomatis penuh untuk versi Installer (`--silent`) & Portabel dengan verifikasi wajib **SHA-256**.
 
 ### 3. Interactive Wallpaper Dashboard (3 Halaman + Control Deck + Shortcuts)
 - **Halaman Home:** Jam digital besar, Cuaca live + prakiraan 3 hari, **Jadwal Sholat 5 Waktu (Kemenag RI)** + pengingat masuk waktu, **Kartu Musik SMTC** (sampul album, latar blur, seek bar interaktif, equalizer live, pindah sesi audio), serta 4 grafik sparkline (`CPU`, `RAM`, `NETWORK`, `STORAGE`).

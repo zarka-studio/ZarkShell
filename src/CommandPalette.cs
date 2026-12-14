@@ -35,6 +35,7 @@ namespace AuraBar
         private readonly Action _onPeekTray;
         private readonly Action _onOpenMixer;
         private readonly Action _onOpenPrayer;
+        private readonly Action _onCheckUpdates;
         private readonly TextBox _inputBox;
         private readonly StackPanel _resultsPanel;
         private List<CommandSuggestion> _currentItems = new List<CommandSuggestion>();
@@ -75,7 +76,7 @@ namespace AuraBar
             { "sydney", Tuple.Create("Sydney (AEDT)", 11.0) }
         };
 
-        public CommandPaletteFlyout(AuraTheme theme, AppConfig cfg, SystemMonitor monitor, Action onApplySettings, Action<string> onToast, Action onOpenClipboard = null, Action onOpenTimer = null, Action onPeekTray = null, Action onOpenMixer = null, Action onOpenPrayer = null)
+        public CommandPaletteFlyout(AuraTheme theme, AppConfig cfg, SystemMonitor monitor, Action onApplySettings, Action<string> onToast, Action onOpenClipboard = null, Action onOpenTimer = null, Action onPeekTray = null, Action onOpenMixer = null, Action onOpenPrayer = null, Action onCheckUpdates = null)
             : base(theme, 400, 495)
         {
             _cfg = cfg;
@@ -87,6 +88,7 @@ namespace AuraBar
             _onPeekTray = onPeekTray;
             _onOpenMixer = onOpenMixer;
             _onOpenPrayer = onOpenPrayer;
+            _onCheckUpdates = onCheckUpdates;
 
             var stack = new StackPanel();
 
@@ -542,6 +544,21 @@ namespace AuraBar
             }
 
             // Clipboard / Timer / Mixer / Prayer / Studio Theme / Dodge / Quick Note / Quick Todo
+            if (_onCheckUpdates != null && (lower.Contains("update") || lower.Contains("perbarui") || lower.Contains("versi")))
+            {
+                var cached = AppUpdater.LatestResult;
+                string sub = (cached != null && cached.HasUpdate)
+                    ? ("Versi baru v" + cached.LatestVersion + " tersedia — buka Pengaturan untuk pasang")
+                    : ("Cek rilis terbaru di GitHub (saat ini v" + AppUpdater.GetCurrentVersionString() + ")");
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE895",
+                    Title = "Cek Pembaruan ZarkaShell (GitHub Releases)",
+                    Subtitle = sub,
+                    ActionLabel = "Cek",
+                    Execute = _onCheckUpdates
+                });
+            }
             if (_onOpenMixer != null && (lower.Contains("mixer") || lower.Contains("audio") || lower == "vol" || lower == "volume"))
             {
                 _currentItems.Add(new CommandSuggestion

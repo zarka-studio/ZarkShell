@@ -29,6 +29,7 @@ namespace ZarkaShellSetup
         public static void Main(string[] args)
         {
             bool uninstallMode = false;
+            bool silentMode = false;
             if (args != null)
             {
                 foreach (var a in args)
@@ -38,7 +39,18 @@ namespace ZarkaShellSetup
                     {
                         uninstallMode = true;
                     }
+                    else if (string.Equals(a, "--silent", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(a, "/silent", StringComparison.OrdinalIgnoreCase))
+                    {
+                        silentMode = true;
+                    }
                 }
+            }
+
+            if (silentMode && !uninstallMode)
+            {
+                SetupWindow.RunSilentUpgrade();
+                return;
             }
 
             var app = new Application();
@@ -332,6 +344,60 @@ namespace ZarkaShellSetup
                 _statusTb.Text = msg;
                 _progress.Value = pct;
             });
+        }
+
+        public static void RunSilentUpgrade()
+        {
+            try
+            {
+                StopRunningProcesses();
+                Directory.CreateDirectory(InstallDir);
+                string targetExe = System.IO.Path.Combine(InstallDir, "ZarkaShell.exe");
+                ExtractEmbeddedPayload("ZarkaShell.exe", targetExe);
+
+                string selfPath = Assembly.GetExecutingAssembly().Location;
+                string uninstExe = System.IO.Path.Combine(InstallDir, "Uninstall.exe");
+                if (!string.Equals(System.IO.Path.GetFullPath(selfPath), System.IO.Path.GetFullPath(uninstExe), StringComparison.OrdinalIgnoreCase))
+                {
+                    try { File.Copy(selfPath, uninstExe, true); } catch { }
+                }
+
+                RegisterAddRemovePrograms(targetExe, uninstExe);
+                Process.Start(new ProcessStartInfo(targetExe) { UseShellExecute = true });
+
+                // Clean up temporary downloaded updater executable inside %APPDATA%\ZarkaShell\updates\
+                string updatesRoot = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppDataDir, "updates"));
+                string fullSelf = System.IO.Path.GetFullPath(selfPath);
+                if (fullSelf.StartsWith(updatesRoot + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    ScheduleTempFileDelete(fullSelf);
+                }
+            }
+            catch { }
+        }
+
+        private static void ScheduleTempFileDelete(string filePath)
+        {
+            try
+            {
+                const string script =
+                    "$p = [int]$env:ZARKASHELL_UNINST_PID;" +
+                    "if ($p -gt 0) { Wait-Process -Id $p -Timeout 10 -ErrorAction SilentlyContinue };" +
+                    "Start-Sleep -Milliseconds 300;" +
+                    "$f = $env:ZARKASHELL_CLEANUP_FILE;" +
+                    "if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }";
+                string b64 = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+                var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + b64)
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                psi.EnvironmentVariables["ZARKASHELL_CLEANUP_FILE"] = filePath;
+                psi.EnvironmentVariables["ZARKASHELL_UNINST_PID"] = Process.GetCurrentProcess().Id.ToString();
+                Process.Start(psi);
+            }
+            catch { }
         }
 
         private async Task RunInstallAsync(bool autoStart, bool desktopShortcut, bool launchAfter)

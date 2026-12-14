@@ -250,6 +250,60 @@ namespace AuraBar
                 NativeMethods.TrimMemory();
             };
             trimTimer.Start();
+
+            // Quiet background GitHub Releases update check 15s after boot (and once every 12 hours)
+            var updStartupTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+            updStartupTimer.Tick += (s, e) =>
+            {
+                updStartupTimer.Stop();
+                if (_cfg.AutoCheckUpdates) CheckUpdatesBackgroundAsync(false);
+            };
+            updStartupTimer.Start();
+        }
+
+        private DateTime _lastUpdateCheckUtc = DateTime.MinValue;
+        private async void CheckUpdatesBackgroundAsync(bool manual)
+        {
+            if (!manual && (DateTime.UtcNow - _lastUpdateCheckUtc).TotalHours < 12) return;
+            _lastUpdateCheckUtc = DateTime.UtcNow;
+            try
+            {
+                if (manual) ShowToast("🔄 Mengecek pembaruan di GitHub...");
+                var res = await AppUpdater.CheckForUpdatesAsync();
+                if (!res.Success)
+                {
+                    if (manual) ShowToast("⚠ " + (res.ErrorMessage ?? "Gagal mengecek pembaruan"));
+                    return;
+                }
+                if (!res.HasUpdate)
+                {
+                    if (manual) ShowToast("✓ ZarkaShell sudah versi terbaru (v" + res.CurrentVersion + ")");
+                    return;
+                }
+
+                if (_cfg.AutoInstallUpdates && !manual)
+                {
+                    ShowToast("⬇ Mengunduh ZarkaShell v" + res.LatestVersion + "...");
+                    var inst = await AppUpdater.DownloadAndInstallUpdateAsync(res, null);
+                    if (inst.Started)
+                    {
+                        ShowToast("✨ Memasang ZarkaShell v" + res.LatestVersion + "...");
+                        ExitForUpdate();
+                    }
+                }
+                else
+                {
+                    ShowToast("✨ ZarkaShell v" + res.LatestVersion + " tersedia! Buka Pengaturan untuk update");
+                }
+            }
+            catch { }
+        }
+
+        public void ExitForUpdate()
+        {
+            // Keep user's desktop icon visibility preference intact since updated ZarkaShell relaunches immediately!
+            CleanupAndRestore();
+            Application.Current.Shutdown();
         }
 
         private void RefreshWallpaperStripCache()
@@ -2206,6 +2260,7 @@ namespace AuraBar
             if (_metricsTickCount >= 150)
             {
                 _metricsTickCount = 0;
+                if (_cfg.AutoCheckUpdates) CheckUpdatesBackgroundAsync(false);
                 try
                 {
                     using (var curProc = Process.GetCurrentProcess())
@@ -2448,7 +2503,8 @@ namespace AuraBar
                 () => OpenTimerFlyout(Left + Width - 220),
                 TogglePeekSystemTray,
                 () => OpenFlyout(new VolumeMixerFlyout(_theme, UpdateMetricsUi), Left + 160),
-                () => OpenFlyout(new PrayerTimesFlyout(_theme, _monitor, _cfg, () => _monitor.RefreshPrayerTimesIfNeeded(_cfg.WeatherCity, true)), Left + Width / 2.0)), anchorX);
+                () => OpenFlyout(new PrayerTimesFlyout(_theme, _monitor, _cfg, () => _monitor.RefreshPrayerTimesIfNeeded(_cfg.WeatherCity, true)), Left + Width / 2.0),
+                () => CheckUpdatesBackgroundAsync(true)), anchorX);
         }
 
         private void OpenTimerFlyout(double anchorX)
@@ -2478,7 +2534,7 @@ namespace AuraBar
 
         private void OpenSettingsFlyout(double anchorX)
         {
-            OpenFlyout(new SettingsFlyout(_theme, _cfg, ApplyAllSettings, ApplyLiveStyleOnly, ExitApp, CheckAutoDayNightTheme), anchorX);
+            OpenFlyout(new SettingsFlyout(_theme, _cfg, ApplyAllSettings, ApplyLiveStyleOnly, ExitApp, CheckAutoDayNightTheme, ExitForUpdate), anchorX);
         }
 
         private double GetMouseAnchorX()

@@ -793,6 +793,7 @@ namespace AuraBar
         private readonly Action _onLiveStyleOnly;
         private readonly Action _onExit;
         private readonly Action _onCheckDayNight;
+        private readonly Action _onExitForUpdate;
         private readonly List<Tuple<string, Border>> _swatches = new List<Tuple<string, Border>>();
         private readonly Dictionary<string, Button> _themeButtons = new Dictionary<string, Button>();
         private readonly List<Tuple<string, Border>> _studioCards = new List<Tuple<string, Border>>();
@@ -805,13 +806,14 @@ namespace AuraBar
         private SmoothScrollViewer _scroller;
         private bool _builtIsDark;
 
-        public SettingsFlyout(AuraTheme theme, AppConfig cfg, Action onApplySettings, Action onLiveStyleOnly, Action onExit, Action onCheckDayNight = null) : base(theme, 344, 640)
+        public SettingsFlyout(AuraTheme theme, AppConfig cfg, Action onApplySettings, Action onLiveStyleOnly, Action onExit, Action onCheckDayNight = null, Action onExitForUpdate = null) : base(theme, 344, 640)
         {
             _cfg = cfg;
             _onApplySettings = onApplySettings;
             _onLiveStyleOnly = onLiveStyleOnly;
             _onExit = onExit;
             _onCheckDayNight = onCheckDayNight;
+            _onExitForUpdate = onExitForUpdate;
             Closed += (s, e) => ConfigManager.Save(cfg); // never lose a slider change
 
             BuildContent(0);
@@ -1192,6 +1194,81 @@ namespace AuraBar
             {
                 cfg.ShowMedia = v; ConfigManager.Save(cfg); onApplySettings();
             }));
+
+            // --- PEMBARUAN APLIKASI (AUTO-UPDATER GITHUB) ---
+            stack.Children.Add(SectionHeader("Pembaruan Aplikasi"));
+            var cachedUpd = AppUpdater.LatestResult;
+            string initUpdText = (cachedUpd != null && cachedUpd.HasUpdate)
+                ? ("✨ Tersedia v" + cachedUpd.LatestVersion + " (terpasang v" + AppUpdater.GetCurrentVersionString() + ")")
+                : ("Versi terpasang: v" + AppUpdater.GetCurrentVersionString() + (AppUpdater.IsInstalledMode() ? " · Terinstal" : " · Portabel"));
+            var updStatusTb = UiHelpers.CreateText(initUpdText, 11, (cachedUpd != null && cachedUpd.HasUpdate) ? theme.Accent : theme.TextSecondary, FontWeights.SemiBold);
+            updStatusTb.TextWrapping = TextWrapping.Wrap;
+            updStatusTb.Margin = new Thickness(2, 0, 2, 6);
+            stack.Children.Add(updStatusTb);
+
+            stack.Children.Add(CreateSwitchRow("\uE895", "Cek Pembaruan Otomatis (GitHub)", cfg.AutoCheckUpdates, v =>
+            {
+                cfg.AutoCheckUpdates = v; ConfigManager.Save(cfg);
+            }));
+            stack.Children.Add(CreateSwitchRow("\uE896", "Pasang Update Otomatis di Background", cfg.AutoInstallUpdates, v =>
+            {
+                cfg.AutoInstallUpdates = v; ConfigManager.Save(cfg);
+            }));
+
+            Button updBtn = null;
+            bool updReady = (cachedUpd != null && cachedUpd.HasUpdate);
+            updBtn = CreateActionButton(updReady ? ("⬇ Update ke v" + cachedUpd.LatestVersion) : "Cek Pembaruan Sekarang", async () =>
+            {
+                if (AppUpdater.IsUpdating) return;
+                updBtn.IsEnabled = false;
+                var cur = AppUpdater.LatestResult;
+                if (cur != null && cur.HasUpdate)
+                {
+                    updBtn.Content = "Mengunduh...";
+                    var res = await AppUpdater.DownloadAndInstallUpdateAsync(cur, msg =>
+                    {
+                        Dispatcher.BeginInvoke(new Action(() => { updStatusTb.Text = msg; }));
+                    });
+                    if (res.Started)
+                    {
+                        updStatusTb.Text = "✓ " + res.Message;
+                        Close();
+                        if (_onExitForUpdate != null) _onExitForUpdate();
+                        return;
+                    }
+                    updStatusTb.Text = res.Message;
+                    updBtn.Content = "Coba Update Lagi";
+                    updBtn.IsEnabled = true;
+                    return;
+                }
+
+                updBtn.Content = "Mengecek GitHub...";
+                updStatusTb.Text = "Menghubungi GitHub Releases...";
+                var chk = await AppUpdater.CheckForUpdatesAsync();
+                if (!chk.Success)
+                {
+                    updStatusTb.Text = chk.ErrorMessage ?? "Gagal mengecek pembaruan.";
+                    updBtn.Content = "Cek Pembaruan Sekarang";
+                    updBtn.IsEnabled = true;
+                }
+                else if (chk.HasUpdate)
+                {
+                    updStatusTb.Text = "✨ Versi baru v" + chk.LatestVersion + " tersedia! Klik tombol di bawah untuk update.";
+                    updStatusTb.Foreground = Theme.Accent;
+                    updBtn.Content = "⬇ Update ke v" + chk.LatestVersion;
+                    updBtn.Background = Theme.Accent;
+                    updBtn.Foreground = Brushes.White;
+                    updBtn.IsEnabled = true;
+                }
+                else
+                {
+                    updStatusTb.Text = "✓ ZarkaShell sudah versi terbaru (v" + chk.CurrentVersion + ").";
+                    updBtn.Content = "Cek Pembaruan Sekarang";
+                    updBtn.IsEnabled = true;
+                }
+            }, updReady);
+            updBtn.Margin = new Thickness(0, 2, 0, 8);
+            stack.Children.Add(updBtn);
 
             // --- CADANGAN KONFIGURASI ---
             stack.Children.Add(SectionHeader("Cadangan Konfigurasi"));

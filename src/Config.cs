@@ -41,6 +41,8 @@ namespace AuraBar
         public bool AutoHideFullscreen { get; set; }
         public bool SmartDodgeBar { get; set; }
         public bool AutoDayNightTheme { get; set; }
+        public bool AutoCheckUpdates { get; set; }
+        public bool AutoInstallUpdates { get; set; }
         public bool AutoSyncWallpaperAccent { get; set; }
         public bool EnableLiquidRefraction { get; set; }
         public bool EnableLivePreviews { get; set; }
@@ -94,6 +96,8 @@ namespace AuraBar
             AutoHideFullscreen = true;
             SmartDodgeBar = false;
             AutoDayNightTheme = false;
+            AutoCheckUpdates = true;
+            AutoInstallUpdates = false;
             AutoSyncWallpaperAccent = true;
             EnableLiquidRefraction = true;
             EnableLivePreviews = true;
@@ -177,6 +181,7 @@ namespace AuraBar
                         if (cfg.HudOpacityPercent > 95) cfg.HudOpacityPercent = 95;
 
                         if (!json.Contains("AutoSyncWallpaperAccent")) cfg.AutoSyncWallpaperAccent = true;
+                        if (!json.Contains("AutoCheckUpdates")) cfg.AutoCheckUpdates = true;
                         if (!json.Contains("EnableLiquidRefraction")) cfg.EnableLiquidRefraction = true;
                         if (!json.Contains("EnableLivePreviews")) cfg.EnableLivePreviews = true;
                         if (!json.Contains("ShowTaskView")) cfg.ShowTaskView = true;
@@ -374,6 +379,8 @@ namespace AuraBar
                 targetCfg.AutoHideFullscreen = loaded.AutoHideFullscreen;
                 targetCfg.SmartDodgeBar = loaded.SmartDodgeBar;
                 targetCfg.AutoDayNightTheme = loaded.AutoDayNightTheme;
+                targetCfg.AutoCheckUpdates = loaded.AutoCheckUpdates;
+                targetCfg.AutoInstallUpdates = loaded.AutoInstallUpdates;
                 targetCfg.AutoSyncWallpaperAccent = loaded.AutoSyncWallpaperAccent;
                 targetCfg.EnableLiquidRefraction = loaded.EnableLiquidRefraction;
                 targetCfg.EnableLivePreviews = loaded.EnableLivePreviews;
