@@ -1107,7 +1107,94 @@ namespace AuraBar
             public string Name { get; set; }
             public string FullPath { get; set; }
             public bool IsDirectory { get; set; }
+            public bool IsRecycleBin { get; set; }
+            public long RecycleBinItems { get; set; }
+            public long RecycleBinBytes { get; set; }
             public ImageSource Icon { get; set; }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SHQUERYRBINFO
+        {
+            public int cbSize;
+            public long i64Size;
+            public long i64NumItems;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHSTOCKICONINFO
+        {
+            public uint cbSize;
+            public IntPtr hIcon;
+            public int iSysImageIndex;
+            public int iIcon;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szPath;
+        }
+
+        private const uint SIID_RECYCLER = 31;
+        private const uint SIID_RECYCLERFULL = 32;
+        private const uint SHGSI_ICON = 0x000000100;
+        private const uint SHGSI_LARGEICON = 0x000000000;
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHQueryRecycleBin(string pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern int SHEmptyRecycleBin(IntPtr hwnd, string pszRootPath, uint dwFlags);
+
+        [DllImport("shell32.dll", SetLastError = false)]
+        private static extern int SHGetStockIconInfo(uint siid, uint uFlags, ref SHSTOCKICONINFO psii);
+
+        public static void QueryRecycleBin(out long itemCount, out long totalBytes)
+        {
+            itemCount = 0;
+            totalBytes = 0;
+            try
+            {
+                var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf(typeof(SHQUERYRBINFO)) };
+                if (SHQueryRecycleBin(null, ref info) == 0)
+                {
+                    itemCount = Math.Max(0, info.i64NumItems);
+                    totalBytes = Math.Max(0, info.i64Size);
+                }
+            }
+            catch { }
+        }
+
+        public static ImageSource GetRecycleBinIcon(bool isFull)
+        {
+            string cacheKey = isFull ? "stock::recycler_full" : "stock::recycler_empty";
+            ImageSource cached;
+            if (IconCache.TryGetValue(cacheKey, out cached)) return cached;
+
+            try
+            {
+                var sii = new SHSTOCKICONINFO { cbSize = (uint)Marshal.SizeOf(typeof(SHSTOCKICONINFO)) };
+                int hr = SHGetStockIconInfo(isFull ? SIID_RECYCLERFULL : SIID_RECYCLER, SHGSI_ICON | SHGSI_LARGEICON, ref sii);
+                if (hr == 0 && sii.hIcon != IntPtr.Zero)
+                {
+                    try
+                    {
+                        using (Icon ico = Icon.FromHandle(sii.hIcon))
+                        {
+                            var img = ToImageSource(ico);
+                            if (img != null)
+                            {
+                                img.Freeze();
+                                CacheIconBounded(cacheKey, img);
+                                return img;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        DestroyIcon(sii.hIcon);
+                    }
+                }
+            }
+            catch { }
+            return null;
         }
 
         public static bool IsDesktopObscured(IntPtr barHwnd, IntPtr hudHwnd)
@@ -1379,6 +1466,21 @@ namespace AuraBar
             }
 
             results.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+
+            // Always include Windows Recycle Bin (virtual shell folder, not present on Desktop filesystem) as first tile
+            long rbItems, rbBytes;
+            QueryRecycleBin(out rbItems, out rbBytes);
+            results.Insert(0, new DesktopShortcutEntry
+            {
+                Name = "Recycle Bin",
+                FullPath = "shell:RecycleBinFolder",
+                IsDirectory = true,
+                IsRecycleBin = true,
+                RecycleBinItems = rbItems,
+                RecycleBinBytes = rbBytes,
+                Icon = GetRecycleBinIcon(rbItems > 0)
+            });
+
             return results;
         }
 

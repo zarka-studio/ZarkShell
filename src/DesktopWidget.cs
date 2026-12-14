@@ -745,7 +745,7 @@ namespace AuraBar
         {
             if (_shortcutsStrip == null) return;
             var entries = NativeMethods.GetDesktopShortcutEntries();
-            string sig = string.Join("|", entries.Select(e => e.FullPath));
+            string sig = string.Join("|", entries.Select(e => e.IsRecycleBin ? (e.FullPath + "#" + e.RecycleBinItems + "#" + e.RecycleBinBytes) : e.FullPath));
             if (!force && sig == _shortcutsSig) return;
             _shortcutsSig = sig;
 
@@ -796,7 +796,8 @@ namespace AuraBar
                 }
                 else
                 {
-                    var g = UiHelpers.CreateGlyph(item.IsDirectory ? "\uE8B7" : "\uE737", 22, _inkAccent);
+                    string fallbackGlyph = item.IsRecycleBin ? "\uE74D" : (item.IsDirectory ? "\uE8B7" : "\uE737");
+                    var g = UiHelpers.CreateGlyph(fallbackGlyph, 22, _inkAccent);
                     g.HorizontalAlignment = HorizontalAlignment.Center;
                     sp.Children.Add(g);
                 }
@@ -819,6 +820,19 @@ namespace AuraBar
                 };
                 sp.Children.Add(lbl);
 
+                string tileTip;
+                if (item.IsRecycleBin)
+                {
+                    string rbInfo = item.RecycleBinItems > 0
+                        ? string.Format("{0} item · {1}", item.RecycleBinItems, FormatBytesShort(item.RecycleBinBytes))
+                        : "Kosong";
+                    tileTip = "Recycle Bin (" + rbInfo + ")\nKlik: Buka · Klik Kanan: Buka / Kosongkan";
+                }
+                else
+                {
+                    tileTip = item.Name + "\nKlik: Buka · Klik Kanan: Buka Lokasi di Explorer";
+                }
+
                 var scale = new ScaleTransform(1.0, 1.0);
                 var tile = new Border
                 {
@@ -833,7 +847,7 @@ namespace AuraBar
                     Cursor = Cursors.Hand,
                     RenderTransformOrigin = new Point(0.5, 0.5),
                     RenderTransform = scale,
-                    ToolTip = item.Name + "\nKlik: Buka · Klik Kanan: Buka Lokasi di Explorer",
+                    ToolTip = tileTip,
                     Child = sp
                 };
 
@@ -859,53 +873,91 @@ namespace AuraBar
                 tile.MouseLeftButtonUp += (s, e) =>
                 {
                     e.Handled = true;
-                    try { Process.Start(new ProcessStartInfo(item.FullPath) { UseShellExecute = true }); } catch { }
+                    try
+                    {
+                        if (item.IsRecycleBin)
+                            Process.Start(new ProcessStartInfo("explorer.exe", "shell:RecycleBinFolder") { UseShellExecute = true });
+                        else
+                            Process.Start(new ProcessStartInfo(item.FullPath) { UseShellExecute = true });
+                    }
+                    catch { }
                 };
                 tile.MouseRightButtonUp += (s, e) =>
                 {
                     e.Handled = true;
                     var scItem = item;
-                    var menuItems = new List<GlassMenuItem>
+                    var menuItems = new List<GlassMenuItem>();
+                    if (scItem.IsRecycleBin)
                     {
-                        new GlassMenuItem
+                        menuItems.Add(new GlassMenuItem
+                        {
+                            Glyph = "\uE8E5",
+                            Label = "Buka Recycle Bin",
+                            OnClick = () => { try { Process.Start(new ProcessStartInfo("explorer.exe", "shell:RecycleBinFolder") { UseShellExecute = true }); } catch { } }
+                        });
+                        menuItems.Add(new GlassMenuItem
+                        {
+                            Glyph = "\uE74D",
+                            Label = scItem.RecycleBinItems > 0
+                                ? ("Kosongkan Recycle Bin (" + scItem.RecycleBinItems + " item)")
+                                : "Kosongkan Recycle Bin (Kosong)",
+                            IsDanger = scItem.RecycleBinItems > 0,
+                            OnClick = () =>
+                            {
+                                if (scItem.RecycleBinItems <= 0)
+                                {
+                                    if (_onPinnedChanged != null) _onPinnedChanged("Recycle Bin sudah kosong");
+                                    return;
+                                }
+                                System.Threading.Tasks.Task.Run(() =>
+                                {
+                                    try { NativeMethods.SHEmptyRecycleBin(IntPtr.Zero, null, 0); } catch { }
+                                    Dispatcher.BeginInvoke(new Action(() => RefreshDesktopShortcuts(true)));
+                                });
+                            }
+                        });
+                    }
+                    else
+                    {
+                        menuItems.Add(new GlassMenuItem
                         {
                             Glyph = "\uE8E5",
                             Label = "Buka",
                             OnClick = () => { try { Process.Start(new ProcessStartInfo(scItem.FullPath) { UseShellExecute = true }); } catch { } }
-                        }
-                    };
-                    if (!scItem.IsDirectory)
-                    {
-                        menuItems.Add(new GlassMenuItem
-                        {
-                            Glyph = "\uE7EF",
-                            Label = "Jalankan sebagai Admin",
-                            OnClick = () => { try { Process.Start(new ProcessStartInfo(scItem.FullPath) { UseShellExecute = true, Verb = "runas" }); } catch { } }
                         });
+                        if (!scItem.IsDirectory)
+                        {
+                            menuItems.Add(new GlassMenuItem
+                            {
+                                Glyph = "\uE7EF",
+                                Label = "Jalankan sebagai Admin",
+                                OnClick = () => { try { Process.Start(new ProcessStartInfo(scItem.FullPath) { UseShellExecute = true, Verb = "runas" }); } catch { } }
+                            });
+                            menuItems.Add(new GlassMenuItem
+                            {
+                                Glyph = "\uE718",
+                                Label = "Pin ke Dock Bar",
+                                OnClick = () =>
+                                {
+                                    string resolved = NativeMethods.ResolveShortcutTarget(scItem.FullPath);
+                                    if (string.IsNullOrEmpty(resolved)) resolved = scItem.FullPath;
+                                    string niceName = ShortenShortcutLabel(scItem.Name);
+                                    if (!_cfg.PinnedApps.Any(p => string.Equals(p.Path, resolved, StringComparison.OrdinalIgnoreCase)))
+                                    {
+                                        _cfg.PinnedApps.Add(new PinnedAppItem { Name = niceName, Path = resolved, Args = "" });
+                                        ConfigManager.Save(_cfg);
+                                    }
+                                    if (_onPinnedChanged != null) _onPinnedChanged("📌 Di-pin ke Dock: " + niceName);
+                                }
+                            });
+                        }
                         menuItems.Add(new GlassMenuItem
                         {
-                            Glyph = "\uE718",
-                            Label = "Pin ke Dock Bar",
-                            OnClick = () =>
-                            {
-                                string resolved = NativeMethods.ResolveShortcutTarget(scItem.FullPath);
-                                if (string.IsNullOrEmpty(resolved)) resolved = scItem.FullPath;
-                                string niceName = ShortenShortcutLabel(scItem.Name);
-                                if (!_cfg.PinnedApps.Any(p => string.Equals(p.Path, resolved, StringComparison.OrdinalIgnoreCase)))
-                                {
-                                    _cfg.PinnedApps.Add(new PinnedAppItem { Name = niceName, Path = resolved, Args = "" });
-                                    ConfigManager.Save(_cfg);
-                                }
-                                if (_onPinnedChanged != null) _onPinnedChanged("📌 Di-pin ke Dock: " + niceName);
-                            }
+                            Glyph = "\uE8B7",
+                            Label = "Buka Lokasi di Explorer",
+                            OnClick = () => { try { Process.Start("explorer.exe", "/select,\"" + scItem.FullPath + "\""); } catch { } }
                         });
                     }
-                    menuItems.Add(new GlassMenuItem
-                    {
-                        Glyph = "\uE8B7",
-                        Label = "Buka Lokasi di Explorer",
-                        OnClick = () => { try { Process.Start("explorer.exe", "/select,\"" + scItem.FullPath + "\""); } catch { } }
-                    });
                     var menu = new DarkGlassMenuFlyout(_theme, ShortenShortcutLabel(scItem.Name), menuItems);
                     var pt = tile.PointToScreen(new Point(0, 0));
                     double dpi = 1.0;
@@ -916,6 +968,16 @@ namespace AuraBar
 
                 _shortcutsStrip.Children.Add(tile);
             }
+        }
+
+        private static string FormatBytesShort(long bytes)
+        {
+            if (bytes < 1024) return bytes + " B";
+            double kb = bytes / 1024.0;
+            if (kb < 1024) return kb.ToString("0.#") + " KB";
+            double mb = kb / 1024.0;
+            if (mb < 1024) return mb.ToString("0.#") + " MB";
+            return (mb / 1024.0).ToString("0.##") + " GB";
         }
 
         private static string ShortenShortcutLabel(string name)
