@@ -89,8 +89,8 @@ namespace AuraBar
             CornerRadiusPercent = 100;
             DockSizePercent = 100;
             OpacityPercent = 44;
-            HudOpacityPercent = 58;
-            HideNativeTaskbar = false;
+            HudOpacityPercent = 34;
+            HideNativeTaskbar = true;
             AutoHideFullscreen = true;
             SmartDodgeBar = false;
             AutoDayNightTheme = false;
