@@ -794,6 +794,7 @@ namespace AuraBar
         private readonly Action _onExit;
         private readonly Action _onCheckDayNight;
         private readonly Action _onExitForUpdate;
+        private readonly Action _onUpdateStatusChanged;
         private readonly List<Tuple<string, Border>> _swatches = new List<Tuple<string, Border>>();
         private readonly Dictionary<string, Button> _themeButtons = new Dictionary<string, Button>();
         private readonly List<Tuple<string, Border>> _studioCards = new List<Tuple<string, Border>>();
@@ -806,7 +807,7 @@ namespace AuraBar
         private SmoothScrollViewer _scroller;
         private bool _builtIsDark;
 
-        public SettingsFlyout(AuraTheme theme, AppConfig cfg, Action onApplySettings, Action onLiveStyleOnly, Action onExit, Action onCheckDayNight = null, Action onExitForUpdate = null) : base(theme, 344, 640)
+        public SettingsFlyout(AuraTheme theme, AppConfig cfg, Action onApplySettings, Action onLiveStyleOnly, Action onExit, Action onCheckDayNight = null, Action onExitForUpdate = null, Action onUpdateStatusChanged = null) : base(theme, 344, 640)
         {
             _cfg = cfg;
             _onApplySettings = onApplySettings;
@@ -814,6 +815,7 @@ namespace AuraBar
             _onExit = onExit;
             _onCheckDayNight = onCheckDayNight;
             _onExitForUpdate = onExitForUpdate;
+            _onUpdateStatusChanged = onUpdateStatusChanged;
             Closed += (s, e) => ConfigManager.Save(cfg); // never lose a slider change
 
             BuildContent(0);
@@ -1259,12 +1261,14 @@ namespace AuraBar
                     updBtn.Background = Theme.Accent;
                     updBtn.Foreground = Brushes.White;
                     updBtn.IsEnabled = true;
+                    if (_onUpdateStatusChanged != null) _onUpdateStatusChanged();
                 }
                 else
                 {
                     updStatusTb.Text = "✓ ZarkaShell sudah versi terbaru (v" + chk.CurrentVersion + ").";
                     updBtn.Content = "Cek Pembaruan Sekarang";
                     updBtn.IsEnabled = true;
+                    if (_onUpdateStatusChanged != null) _onUpdateStatusChanged();
                 }
             }, updReady);
             updBtn.Margin = new Thickness(0, 2, 0, 8);
@@ -1614,6 +1618,194 @@ namespace AuraBar
                 Margin = new Thickness(0, 0, 0, 6),
                 Child = sp
             };
+        }
+    }
+
+    // 5. Interactive Update Available Notification Flyout — shows version diff, changelog, 1-click SHA-256 verified update
+    public class UpdateAvailableFlyout : GlassFlyoutBase
+    {
+        public UpdateAvailableFlyout(AuraTheme theme, UpdateCheckResult info, Action onExitForUpdate)
+            : base(theme, 352, 460)
+        {
+            var root = new StackPanel();
+
+            // Header with accent icon badge
+            var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var iconBadge = new Border
+            {
+                Width = 36,
+                Height = 36,
+                CornerRadius = new CornerRadius(12),
+                Background = theme.Accent,
+                Margin = new Thickness(0, 0, 11, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = UiHelpers.CreateGlyph("\uE896", 16, Brushes.White)
+            };
+            DockPanel.SetDock(iconBadge, Dock.Left);
+            hdr.Children.Add(iconBadge);
+
+            var hdrText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            hdrText.Children.Add(UiHelpers.CreateText("Pembaruan ZarkaShell Tersedia!", 13.5, theme.TextPrimary, FontWeights.Bold));
+            string modeLabel = AppUpdater.IsInstalledMode() ? "Mode Terinstal" : "Mode Portabel";
+            string verLine = string.Format("v{0}  →  v{1}  ·  {2}", info.CurrentVersion, info.LatestVersion, modeLabel);
+            var verTb = UiHelpers.CreateText(verLine, 11.2, theme.Accent, FontWeights.SemiBold);
+            verTb.Margin = new Thickness(0, 2, 0, 0);
+            hdrText.Children.Add(verTb);
+            hdr.Children.Add(hdrText);
+            root.Children.Add(hdr);
+
+            // Release notes preview card
+            string notes = FormatReleaseNotes(info.ReleaseNotes);
+            var notesTb = UiHelpers.CreateText(notes, 11.2, theme.TextSecondary);
+            notesTb.TextWrapping = TextWrapping.Wrap;
+            notesTb.LineHeight = 17;
+
+            var notesScroll = new SmoothScrollViewer
+            {
+                MaxHeight = 148,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = notesTb
+            };
+            var notesCard = new Border
+            {
+                Background = theme.PillBg,
+                BorderBrush = theme.BorderStroke,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(11, 9, 11, 9),
+                Margin = new Thickness(0, 0, 0, 10),
+                Child = notesScroll
+            };
+            root.Children.Add(notesCard);
+
+            // Live status & SHA-256 verification badge
+            var statusTb = UiHelpers.CreateText("🔒 Dilindungi verifikasi SHA-256 otomatis sebelum pemasangan.", 10.5, theme.TextSecondary);
+            statusTb.TextWrapping = TextWrapping.Wrap;
+            statusTb.Margin = new Thickness(2, 0, 2, 8);
+            root.Children.Add(statusTb);
+
+            var progressTrack = new Border
+            {
+                Height = 4,
+                CornerRadius = new CornerRadius(2),
+                Background = theme.PillBg,
+                ClipToBounds = true,
+                Margin = new Thickness(0, 0, 0, 10),
+                Visibility = Visibility.Collapsed
+            };
+            var progressBar = new Border
+            {
+                Height = 4,
+                Width = 90,
+                CornerRadius = new CornerRadius(2),
+                Background = theme.Accent,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            var progressShift = new TranslateTransform(0, 0);
+            progressBar.RenderTransform = progressShift;
+            progressTrack.Child = progressBar;
+            root.Children.Add(progressTrack);
+
+            // Primary 1-Click Update button
+            Button installBtn = null;
+            installBtn = CreateActionButton("⬇ Update Sekarang ke v" + info.LatestVersion, async () =>
+            {
+                if (AppUpdater.IsUpdating) return;
+                SuspendAutoClose = true;
+                installBtn.IsEnabled = false;
+                installBtn.Content = "Menyiapkan pembaruan...";
+                statusTb.Foreground = theme.Accent;
+                statusTb.Text = "Menghubungi GitHub Releases...";
+                progressTrack.Visibility = Visibility.Visible;
+                var anim = new DoubleAnimation(-90, 320, TimeSpan.FromSeconds(1.1))
+                {
+                    RepeatBehavior = RepeatBehavior.Forever
+                };
+                progressShift.BeginAnimation(TranslateTransform.XProperty, anim);
+
+                var res = await AppUpdater.DownloadAndInstallUpdateAsync(info, msg =>
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        statusTb.Text = msg;
+                        installBtn.Content = msg;
+                    }));
+                });
+
+                progressShift.BeginAnimation(TranslateTransform.XProperty, null);
+                progressTrack.Visibility = Visibility.Collapsed;
+
+                if (res.Started)
+                {
+                    statusTb.Text = "✓ " + res.Message;
+                    SuspendAutoClose = false;
+                    try { Close(); } catch { }
+                    if (onExitForUpdate != null) onExitForUpdate();
+                    return;
+                }
+
+                statusTb.Foreground = AuraTheme.BrushFromHex("#F87171");
+                statusTb.Text = "⚠ " + (res.Message ?? "Gagal memasang pembaruan.");
+                installBtn.Content = "Coba Update Lagi";
+                installBtn.IsEnabled = true;
+                SuspendAutoClose = false;
+            }, true);
+            installBtn.FontWeight = FontWeights.SemiBold;
+            installBtn.Padding = new Thickness(12, 9, 12, 9);
+            installBtn.Margin = new Thickness(0, 0, 0, 7);
+            root.Children.Add(installBtn);
+
+            // Secondary row: GitHub Releases + Later
+            var secGrid = new Grid();
+            secGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            secGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7) });
+            secGrid.ColumnDefinitions.Add(new ColumnDefinition());
+
+            var ghBtn = CreateActionButton("Lihat di GitHub", () =>
+            {
+                try
+                {
+                    string url = info.ReleasePageUrl ?? "";
+                    if (url.StartsWith("https://github.com/" + AppUpdater.RepoOwner + "/" + AppUpdater.RepoName, StringComparison.OrdinalIgnoreCase))
+                        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                }
+                catch { }
+            }, false);
+            Grid.SetColumn(ghBtn, 0);
+            secGrid.Children.Add(ghBtn);
+
+            var laterBtn = CreateActionButton("Nanti Saja", () =>
+            {
+                SuspendAutoClose = false;
+                try { Close(); } catch { }
+            }, false);
+            Grid.SetColumn(laterBtn, 2);
+            secGrid.Children.Add(laterBtn);
+
+            root.Children.Add(secGrid);
+            RootBorder.Child = root;
+        }
+
+        private static string FormatReleaseNotes(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return "• Peningkatan stabilitas, performa, dan fitur terbaru ZarkaShell.\n• Klik tombol di bawah untuk memperbarui otomatis tanpa kehilangan pengaturan.";
+
+            var lines = raw.Replace("\r\n", "\n").Split('\n');
+            var clean = new List<string>();
+            foreach (var rawLine in lines)
+            {
+                string s = rawLine.Trim();
+                if (string.IsNullOrEmpty(s) || s.StartsWith("---") || s.StartsWith("```")) continue;
+                while (s.StartsWith("#")) s = s.Substring(1).Trim();
+                s = s.Replace("**", "").Replace("`", "");
+                if (s.StartsWith("- ")) s = "• " + s.Substring(2);
+                else if (s.StartsWith("* ")) s = "• " + s.Substring(2);
+                clean.Add(s);
+                if (clean.Count >= 14) break;
+            }
+            return clean.Count > 0 ? string.Join("\n", clean) : raw.Trim();
         }
     }
 }

@@ -547,15 +547,16 @@ namespace AuraBar
             if (_onCheckUpdates != null && (lower.Contains("update") || lower.Contains("perbarui") || lower.Contains("versi")))
             {
                 var cached = AppUpdater.LatestResult;
-                string sub = (cached != null && cached.HasUpdate)
-                    ? ("Versi baru v" + cached.LatestVersion + " tersedia — buka Pengaturan untuk pasang")
+                bool hasUpd = cached != null && cached.HasUpdate;
+                string sub = hasUpd
+                    ? ("Versi baru v" + cached.LatestVersion + " tersedia — klik untuk lihat catatan rilis & pasang 1-klik")
                     : ("Cek rilis terbaru di GitHub (saat ini v" + AppUpdater.GetCurrentVersionString() + ")");
                 _currentItems.Add(new CommandSuggestion
                 {
-                    Glyph = "\uE895",
-                    Title = "Cek Pembaruan ZarkaShell (GitHub Releases)",
+                    Glyph = hasUpd ? "\uE896" : "\uE895",
+                    Title = hasUpd ? ("Update ZarkaShell ke v" + cached.LatestVersion) : "Cek Pembaruan ZarkaShell (GitHub Releases)",
                     Subtitle = sub,
-                    ActionLabel = "Cek",
+                    ActionLabel = hasUpd ? "Update" : "Cek",
                     Execute = _onCheckUpdates
                 });
             }

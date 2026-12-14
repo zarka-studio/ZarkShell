@@ -113,10 +113,17 @@ namespace AuraBar
         private bool _mediaCurrentlyPlaying;
         private Color? _lastMediaBgColor;
 
-        // System Tray Peek state
+        // System Tray Peek & Update Notification state
         private bool _peekingTray;
         private DispatcherTimer _peekTimer;
         private Border _trayPeekBtn;
+        private Border _updatePill;
+        private TextBlock _updatePillText;
+        private Border _gearBtn;
+        private Border _gearUpdateDot;
+        private string _autoPromptedUpdateVersion = "";
+        private System.Windows.Forms.ToolStripMenuItem _trayUpdateMenuItem;
+        private DispatcherTimer _updateRecurringTimer;
         private int _screenTimeSaveCounter;
         private int _metricsTickCount;
         private string _lastNotifiedPrayerKey = "";
@@ -251,52 +258,136 @@ namespace AuraBar
             };
             trimTimer.Start();
 
-            // Quiet background GitHub Releases update check 15s after boot (and once every 12 hours)
-            var updStartupTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+            // Quiet background GitHub Releases update check 12s after boot, then every 4 hours
+            var updStartupTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
             updStartupTimer.Tick += (s, e) =>
             {
                 updStartupTimer.Stop();
                 if (_cfg.AutoCheckUpdates) CheckUpdatesBackgroundAsync(false);
             };
             updStartupTimer.Start();
+
+            _updateRecurringTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(4) };
+            _updateRecurringTimer.Tick += (s, e) =>
+            {
+                if (_cfg.AutoCheckUpdates) CheckUpdatesBackgroundAsync(false);
+            };
+            _updateRecurringTimer.Start();
         }
 
         private DateTime _lastUpdateCheckUtc = DateTime.MinValue;
         private async void CheckUpdatesBackgroundAsync(bool manual)
         {
-            if (!manual && (DateTime.UtcNow - _lastUpdateCheckUtc).TotalHours < 12) return;
+            if (!manual && (DateTime.UtcNow - _lastUpdateCheckUtc).TotalHours < 4) return;
             _lastUpdateCheckUtc = DateTime.UtcNow;
             try
             {
-                if (manual) ShowToast("🔄 Mengecek pembaruan di GitHub...");
+                if (manual) ShowToast("🔄 Mengecek pembaruan di GitHub...", 3.0);
                 var res = await AppUpdater.CheckForUpdatesAsync();
+                RefreshUpdateNotificationUi();
                 if (!res.Success)
                 {
-                    if (manual) ShowToast("⚠ " + (res.ErrorMessage ?? "Gagal mengecek pembaruan"));
+                    if (manual) ShowToast("⚠ " + (res.ErrorMessage ?? "Gagal mengecek pembaruan"), 4.0);
                     return;
                 }
                 if (!res.HasUpdate)
                 {
-                    if (manual) ShowToast("✓ ZarkaShell sudah versi terbaru (v" + res.CurrentVersion + ")");
+                    if (manual) ShowToast("✓ ZarkaShell sudah versi terbaru (v" + res.CurrentVersion + ")", 3.2);
                     return;
                 }
 
                 if (_cfg.AutoInstallUpdates && !manual)
                 {
-                    ShowToast("⬇ Mengunduh ZarkaShell v" + res.LatestVersion + "...");
+                    ShowToast("⬇ Mengunduh ZarkaShell v" + res.LatestVersion + "...", 5.0);
                     var inst = await AppUpdater.DownloadAndInstallUpdateAsync(res, null);
                     if (inst.Started)
                     {
-                        ShowToast("✨ Memasang ZarkaShell v" + res.LatestVersion + "...");
+                        ShowToast("✨ Memasang ZarkaShell v" + res.LatestVersion + "...", 4.0);
                         ExitForUpdate();
+                        return;
                     }
                 }
-                else
+
+                NotifyUpdateAvailable(res, manual);
+            }
+            catch { }
+        }
+
+        private void NotifyUpdateAvailable(UpdateCheckResult res, bool manual)
+        {
+            if (res == null || !res.HasUpdate) return;
+            RefreshUpdateNotificationUi();
+
+            ShowToast("✨ ZarkaShell v" + res.LatestVersion + " tersedia! Klik tombol Update di bar", 5.5);
+
+            // Native Windows System Notification (Action Center / Tray Balloon)
+            try
+            {
+                if (_trayIcon != null && _trayIcon.Visible)
                 {
-                    ShowToast("✨ ZarkaShell v" + res.LatestVersion + " tersedia! Buka Pengaturan untuk update");
+                    _trayIcon.BalloonTipTitle = "Pembaruan ZarkaShell v" + res.LatestVersion + " Tersedia!";
+                    _trayIcon.BalloonTipText = "Klik notifikasi ini atau tombol Update di taskbar untuk memperbarui secara 1-klik.";
+                    _trayIcon.BalloonTipIcon = System.Windows.Forms.ToolTipIcon.Info;
+                    _trayIcon.ShowBalloonTip(8000);
                 }
             }
             catch { }
+
+            // Auto-open interactive Update Flyout once per newly discovered version (never interrupt fullscreen games)
+            bool shouldPopFlyout = manual || (_autoPromptedUpdateVersion != res.LatestVersion && !_hiddenByFullscreen && _activeFlyout == null);
+            if (shouldPopFlyout)
+            {
+                _autoPromptedUpdateVersion = res.LatestVersion;
+                if (Visibility != Visibility.Visible && !_hiddenByFullscreen)
+                    Visibility = Visibility.Visible;
+                OpenUpdateFlyout();
+            }
+        }
+
+        private void RefreshUpdateNotificationUi()
+        {
+            var res = AppUpdater.LatestResult;
+            bool hasUpdate = res != null && res.HasUpdate;
+
+            if (_updatePill != null)
+            {
+                _updatePill.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
+                if (hasUpdate && _updatePillText != null)
+                    _updatePillText.Text = "Update v" + res.LatestVersion;
+            }
+            if (_gearUpdateDot != null)
+                _gearUpdateDot.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
+
+            try
+            {
+                if (_trayUpdateMenuItem != null)
+                {
+                    _trayUpdateMenuItem.Text = hasUpdate
+                        ? ("✨ Update ke v" + res.LatestVersion + " (Tersedia!)")
+                        : ("Cek Pembaruan (v" + AppUpdater.GetCurrentVersionString() + ")");
+                }
+                if (_trayIcon != null)
+                {
+                    _trayIcon.Text = hasUpdate
+                        ? ("ZarkaShell — Update v" + res.LatestVersion + " tersedia!")
+                        : "ZarkaShell — by Zarka Studio";
+                }
+            }
+            catch { }
+        }
+
+        private void OpenUpdateFlyout()
+        {
+            var res = AppUpdater.LatestResult;
+            if (res == null || !res.HasUpdate)
+            {
+                CheckUpdatesBackgroundAsync(true);
+                return;
+            }
+            double anchorX = (_updatePill != null && _updatePill.Visibility == Visibility.Visible)
+                ? GetAnchorX(_updatePill)
+                : (_gearBtn != null ? GetAnchorX(_gearBtn) : Left + Width - 120);
+            OpenFlyout(new UpdateAvailableFlyout(_theme, res, ExitForUpdate), anchorX);
         }
 
         public void ExitForUpdate()
@@ -1376,7 +1467,57 @@ namespace AuraBar
                 rightPanel.Children.Add(_mediaCard);
             }
 
-            // 5. System Tray Peek (^) + Notification Bell + Settings Gear + Show Desktop Sliver
+            // 5. Update Available Pill (auto-shown when newer GitHub Release exists) + System Tray Peek (^) + Notification Bell + Settings Gear + Show Desktop Sliver
+            var updPillRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var updGlyph = UiHelpers.CreateGlyph("\uE896", 10.5, Brushes.White);
+            updGlyph.Margin = new Thickness(0, 0, 5, 0);
+            _updatePillText = UiHelpers.CreateText("Update", 10.5, Brushes.White, FontWeights.Bold);
+            updPillRow.Children.Add(updGlyph);
+            updPillRow.Children.Add(_updatePillText);
+
+            _updatePill = new Border
+            {
+                Background = _theme.Accent,
+                BorderBrush = AuraTheme.BrushFromHex("#55FFFFFF"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(9, 4, 9, 4),
+                Margin = new Thickness(0, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                Visibility = Visibility.Collapsed,
+                Child = updPillRow
+            };
+            _updatePill.MouseEnter += (s, e) =>
+            {
+                _updatePill.Opacity = 0.88;
+                if (_activeFlyout != null) return;
+                bool alreadyShowing = (_hoverPreview != null && _hoverPreview.IsVisible) || (_livePreview != null && _livePreview.IsVisible);
+                ScheduleHoverPreview(() =>
+                {
+                    if (_livePreview != null) _livePreview.HideImmediate();
+                    var r = AppUpdater.LatestResult;
+                    string vNew = (r != null && !string.IsNullOrEmpty(r.LatestVersion)) ? ("v" + r.LatestVersion) : "Baru";
+                    _hoverPreview.ShowPreview(_theme, "Pembaruan ZarkaShell " + vNew, "1-Klik Update",
+                        new List<string> { "Terpasang: v" + AppUpdater.GetCurrentVersionString() + " → Terbaru: " + vNew, "Klik untuk lihat perubahan & pasang otomatis (SHA-256)" },
+                        GetAnchorX(_updatePill), this, _cfg.Position == "Top");
+                }, alreadyShowing);
+            };
+            _updatePill.MouseLeave += (s, e) =>
+            {
+                _updatePill.Opacity = 1.0;
+                CancelPendingPreview();
+                _hoverPreview.HidePreview();
+            };
+            _updatePill.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                CancelPendingPreview();
+                _hoverPreview.HidePreview();
+                OpenUpdateFlyout();
+            };
+            rightPanel.Children.Add(_updatePill);
+
             _trayPeekBtn = CreateCircleToggle(UiHelpers.CreateGlyph("\uE70E", 10.5, _peekingTray ? _theme.Accent : _theme.TextPrimary), TogglePeekSystemTray, _peekingTray);
             _trayPeekBtn.Width = 24; _trayPeekBtn.Height = 24; _trayPeekBtn.CornerRadius = new CornerRadius(12);
             AttachSimpleHoverPreview(_trayPeekBtn, "Intip System Tray (^)", "USB / VPN / Tray", new List<string> { "Tampilkan taskbar bawaan sementara untuk klik ikon tray tersembunyi" });
@@ -1388,11 +1529,27 @@ namespace AuraBar
             AttachSimpleHoverPreview(notifBtn, "Notifikasi & Quick Settings", "Win+N / Win+A", new List<string> { "Klik Kiri: Notifikasi · Klik Kanan: Bluetooth & Quick Settings" });
             rightPanel.Children.Add(notifBtn);
 
-            Border gearBtn = null;
-            gearBtn = CreateCircleToggle(UiHelpers.CreateGlyph("\uE713", 11.5, _theme.TextSecondary), () => OpenSettingsFlyout(GetAnchorX(gearBtn)), false);
-            gearBtn.Width = 26; gearBtn.Height = 26; gearBtn.CornerRadius = new CornerRadius(13);
-            AttachSimpleHoverPreview(gearBtn, "ZarkaShell · Zarka Studio", "Pengaturan", new List<string> { "Tema, Wallpaper Studio, Sudut, Ukuran, Widget, Keluar" });
-            rightPanel.Children.Add(gearBtn);
+            var gearContent = new Grid();
+            gearContent.Children.Add(UiHelpers.CreateGlyph("\uE713", 11.5, _theme.TextSecondary));
+            _gearUpdateDot = new Border
+            {
+                Width = 7,
+                Height = 7,
+                CornerRadius = new CornerRadius(3.5),
+                Background = _theme.Accent,
+                BorderBrush = _theme.IsDark ? AuraTheme.BrushFromHex("#FF141822") : Brushes.White,
+                BorderThickness = new Thickness(1.2),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, -2, -2, 0),
+                Visibility = Visibility.Collapsed
+            };
+            gearContent.Children.Add(_gearUpdateDot);
+
+            _gearBtn = CreateCircleToggle(gearContent, () => OpenSettingsFlyout(GetAnchorX(_gearBtn)), false);
+            _gearBtn.Width = 26; _gearBtn.Height = 26; _gearBtn.CornerRadius = new CornerRadius(13);
+            AttachSimpleHoverPreview(_gearBtn, "ZarkaShell · Zarka Studio", "Pengaturan", new List<string> { "Tema, Wallpaper Studio, Sudut, Ukuran, Update, Keluar" });
+            rightPanel.Children.Add(_gearBtn);
 
             var showDesktopBtn = new Border
             {
@@ -1419,6 +1576,7 @@ namespace AuraBar
             Content = outerGrid;
 
             UpdateFrostClip();
+            RefreshUpdateNotificationUi();
         }
 
         private void ScheduleHoverPreview(Action showAction, bool fastSwitch)
@@ -1731,13 +1889,18 @@ namespace AuraBar
 
         public void ShowToast(string message)
         {
+            ShowToast(message, 2.4);
+        }
+
+        public void ShowToast(string message, double durationSeconds)
+        {
             if (_toastPill == null || _toastText == null) return;
             _toastText.Text = message;
             _toastPill.Background = _theme.Accent;
             _toastPill.Visibility = Visibility.Visible;
 
             if (_toastTimer != null) _toastTimer.Stop();
-            _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.4) };
+            _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(1.5, durationSeconds)) };
             _toastTimer.Tick += (s, e) => { _toastTimer.Stop(); _toastPill.Visibility = Visibility.Collapsed; };
             _toastTimer.Start();
         }
@@ -2534,7 +2697,7 @@ namespace AuraBar
 
         private void OpenSettingsFlyout(double anchorX)
         {
-            OpenFlyout(new SettingsFlyout(_theme, _cfg, ApplyAllSettings, ApplyLiveStyleOnly, ExitApp, CheckAutoDayNightTheme, ExitForUpdate), anchorX);
+            OpenFlyout(new SettingsFlyout(_theme, _cfg, ApplyAllSettings, ApplyLiveStyleOnly, ExitApp, CheckAutoDayNightTheme, ExitForUpdate, RefreshUpdateNotificationUi), anchorX);
         }
 
         private double GetMouseAnchorX()
@@ -2799,11 +2962,25 @@ namespace AuraBar
                     ApplyAllSettings();
                 }));
                 menu.Items.Add("Pengaturan & Tema", null, (s, e) => Dispatcher.Invoke(() => { Visibility = Visibility.Visible; OpenSettingsFlyout(Left + Width - 180); }));
+                _trayUpdateMenuItem = new System.Windows.Forms.ToolStripMenuItem("Cek Pembaruan (v" + AppUpdater.GetCurrentVersionString() + ")", null, (s, e) => Dispatcher.Invoke(() =>
+                {
+                    Visibility = Visibility.Visible;
+                    var cur = AppUpdater.LatestResult;
+                    if (cur != null && cur.HasUpdate) OpenUpdateFlyout();
+                    else CheckUpdatesBackgroundAsync(true);
+                }));
+                menu.Items.Add(_trayUpdateMenuItem);
                 menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
                 menu.Items.Add("Keluar ZarkaShell", null, (s, e) => Dispatcher.Invoke(ExitApp));
 
                 _trayIcon.ContextMenuStrip = menu;
+                _trayIcon.BalloonTipClicked += (s, e) => Dispatcher.Invoke(() =>
+                {
+                    Visibility = Visibility.Visible;
+                    OpenUpdateFlyout();
+                });
                 _trayIcon.DoubleClick += (s, e) => Dispatcher.Invoke(() => { Visibility = Visibility.Visible; Activate(); });
+                RefreshUpdateNotificationUi();
             }
             catch { }
         }
@@ -2830,6 +3007,7 @@ namespace AuraBar
             try { _metricsTimer.Stop(); } catch { }
             try { _eqTimer.Stop(); } catch { }
             try { if (_dodgeTimer != null) _dodgeTimer.Stop(); } catch { }
+            try { if (_updateRecurringTimer != null) _updateRecurringTimer.Stop(); } catch { }
             try { if (_hoverPreview != null) _hoverPreview.Close(); } catch { }
             try { if (_livePreview != null) _livePreview.Close(); } catch { }
             try { LiquidGlassRenderer.ReleaseWallpaperCache(); } catch { }
