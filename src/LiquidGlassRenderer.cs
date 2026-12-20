@@ -27,7 +27,9 @@ namespace AuraBar
     /// </summary>
     internal static class LiquidGlassRenderer
     {
+        private static readonly object _cacheLock = new object();
         private static string _cachedWallpaperPath;
+        private static string _cachedWallpaperStyle;
         private static DateTime _cachedWallpaperMtime;
         private static Bitmap _cachedScaledScreen;
         private static int _cachedScreenW;
@@ -37,12 +39,15 @@ namespace AuraBar
 
         public static void ReleaseWallpaperCache()
         {
-            if (_cachedScaledScreen != null)
+            lock (_cacheLock)
             {
-                try { _cachedScaledScreen.Dispose(); } catch { }
-                _cachedScaledScreen = null;
-                _cachedWallpaperPath = null;
-                _accentComputed = false;
+                if (_cachedScaledScreen != null)
+                {
+                    try { _cachedScaledScreen.Dispose(); } catch { }
+                    _cachedScaledScreen = null;
+                    _cachedWallpaperPath = null;
+                    _accentComputed = false;
+                }
             }
         }
 
@@ -61,6 +66,19 @@ namespace AuraBar
             }
         }
 
+        private static string ReadWallpaperStyle()
+        {
+            try
+            {
+                using (var desk = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", false))
+                {
+                    if (desk != null) return (desk.GetValue("WallpaperStyle") as string) ?? "10";
+                }
+            }
+            catch { }
+            return "10";
+        }
+
         private static void EnsureWallpaperCache(int screenW, int screenH)
         {
             // Store wallpaper at half screen resolution (75% less RAM, fast rendering!)
@@ -68,6 +86,7 @@ namespace AuraBar
             int cacheH = Math.Max(90, screenH / 2);
 
             string wpPath = NativeMethods.GetWallpaperPath();
+            string wpStyle = ReadWallpaperStyle();
             DateTime mtime = DateTime.MinValue;
             if (!string.IsNullOrEmpty(wpPath))
             {
@@ -76,6 +95,7 @@ namespace AuraBar
 
             if (_cachedScaledScreen != null &&
                 _cachedWallpaperPath == wpPath &&
+                _cachedWallpaperStyle == wpStyle &&
                 _cachedWallpaperMtime == mtime &&
                 _cachedScreenW == cacheW &&
                 _cachedScreenH == cacheH)
@@ -90,6 +110,7 @@ namespace AuraBar
             }
 
             _cachedWallpaperPath = wpPath;
+            _cachedWallpaperStyle = wpStyle;
             _cachedWallpaperMtime = mtime;
             _cachedScreenW = cacheW;
             _cachedScreenH = cacheH;
@@ -111,15 +132,33 @@ namespace AuraBar
                         using (FileStream fs = new FileStream(wpPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                         using (Image img = Image.FromStream(fs))
                         {
-                            // Windows "Fill" scaling (aspect-fill centered)
                             double scaleX = (double)cacheW / img.Width;
                             double scaleY = (double)cacheH / img.Height;
-                            double scale = Math.Max(scaleX, scaleY);
-                            int drawW = (int)Math.Ceiling(img.Width * scale);
-                            int drawH = (int)Math.Ceiling(img.Height * scale);
-                            int drawX = (cacheW - drawW) / 2;
-                            int drawY = (cacheH - drawH) / 2;
-                            g.DrawImage(img, drawX, drawY, drawW, drawH);
+                            if (wpStyle == "2") // Stretch
+                            {
+                                g.DrawImage(img, 0, 0, cacheW, cacheH);
+                            }
+                            else if (wpStyle == "0") // Center (1:1 physical scaled to half-res cache)
+                            {
+                                double halfRatio = (double)cacheW / Math.Max(1, screenW);
+                                int drawW = Math.Max(1, (int)Math.Round(img.Width * halfRatio));
+                                int drawH = Math.Max(1, (int)Math.Round(img.Height * halfRatio));
+                                g.DrawImage(img, (cacheW - drawW) / 2, (cacheH - drawH) / 2, drawW, drawH);
+                            }
+                            else if (wpStyle == "6") // Fit
+                            {
+                                double scale = Math.Min(scaleX, scaleY);
+                                int drawW = (int)Math.Ceiling(img.Width * scale);
+                                int drawH = (int)Math.Ceiling(img.Height * scale);
+                                g.DrawImage(img, (cacheW - drawW) / 2, (cacheH - drawH) / 2, drawW, drawH);
+                            }
+                            else // "10" Fill (default)
+                            {
+                                double scale = Math.Max(scaleX, scaleY);
+                                int drawW = (int)Math.Ceiling(img.Width * scale);
+                                int drawH = (int)Math.Ceiling(img.Height * scale);
+                                g.DrawImage(img, (cacheW - drawW) / 2, (cacheH - drawH) / 2, drawW, drawH);
+                            }
                         }
                     }
                     catch { }
@@ -135,6 +174,8 @@ namespace AuraBar
         /// </summary>
         public static System.Windows.Media.Color ExtractWallpaperAccent(double dpiScaleX = 1.0, double dpiScaleY = 1.0)
         {
+            lock (_cacheLock)
+            {
             int screenW = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScaleX));
             int screenH = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenHeight * dpiScaleY));
             EnsureWallpaperCache(screenW, screenH);
@@ -242,6 +283,7 @@ namespace AuraBar
             _cachedAccent = System.Windows.Media.Color.FromRgb(59, 130, 246);
             _accentComputed = true;
             return _cachedAccent;
+            }
         }
 
         /// <summary>
@@ -250,6 +292,8 @@ namespace AuraBar
         /// </summary>
         public static WallpaperSurfaceInfo AnalyzeRegion(double leftDip, double topDip, double widthDip, double heightDip, double dpiScaleX = 1.0, double dpiScaleY = 1.0)
         {
+            lock (_cacheLock)
+            {
             int screenW = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScaleX));
             int screenH = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenHeight * dpiScaleY));
             EnsureWallpaperCache(screenW, screenH);
@@ -314,6 +358,7 @@ namespace AuraBar
             catch { }
 
             return info;
+            }
         }
 
         /// <summary>
@@ -335,12 +380,7 @@ namespace AuraBar
 
             try
             {
-                int screenW = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScaleX));
-                int screenH = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenHeight * dpiScaleY));
-                EnsureWallpaperCache(screenW, screenH);
-                if (_cachedScaledScreen == null)
-                    return theme.BarBackground;
-
+                byte[] srcPixels;
                 int fullW = Math.Max(4, (int)Math.Round(dockWidthDip * dpiScaleX));
                 int fullH = Math.Max(4, (int)Math.Round(dockHeightDip * dpiScaleY));
                 int w = Math.Max(4, fullW / 2);
@@ -351,22 +391,31 @@ namespace AuraBar
                 int srcY = (int)Math.Round(dockTopDip * dpiScaleY * 0.5) - pad;
                 int workW = w + pad * 2;
                 int workH = h + pad * 2;
+                srcPixels = new byte[workW * workH * 4];
 
-                byte[] srcPixels = new byte[workW * workH * 4];
-                using (Bitmap crop = new Bitmap(workW, workH, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                lock (_cacheLock)
                 {
-                    using (Graphics g = Graphics.FromImage(crop))
-                    {
-                        g.InterpolationMode = InterpolationMode.Bilinear;
-                        g.Clear(System.Drawing.Color.FromArgb(255, 22, 24, 30));
-                        Rectangle destRect = new Rectangle(0, 0, workW, workH);
-                        Rectangle srcRect = new Rectangle(srcX, srcY, workW, workH);
-                        g.DrawImage(_cachedScaledScreen, destRect, srcRect, GraphicsUnit.Pixel);
-                    }
+                    int screenW = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScaleX));
+                    int screenH = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenHeight * dpiScaleY));
+                    EnsureWallpaperCache(screenW, screenH);
+                    if (_cachedScaledScreen == null)
+                        return theme.BarBackground;
 
-                    BitmapData bd = crop.LockBits(new Rectangle(0, 0, workW, workH), ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                    Marshal.Copy(bd.Scan0, srcPixels, 0, srcPixels.Length);
-                    crop.UnlockBits(bd);
+                    using (Bitmap crop = new Bitmap(workW, workH, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                    {
+                        using (Graphics g = Graphics.FromImage(crop))
+                        {
+                            g.InterpolationMode = InterpolationMode.Bilinear;
+                            g.Clear(System.Drawing.Color.FromArgb(255, 22, 24, 30));
+                            Rectangle destRect = new Rectangle(0, 0, workW, workH);
+                            Rectangle srcRect = new Rectangle(srcX, srcY, workW, workH);
+                            g.DrawImage(_cachedScaledScreen, destRect, srcRect, GraphicsUnit.Pixel);
+                        }
+
+                        BitmapData bd = crop.LockBits(new Rectangle(0, 0, workW, workH), ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                        Marshal.Copy(bd.Scan0, srcPixels, 0, srcPixels.Length);
+                        crop.UnlockBits(bd);
+                    }
                 }
 
                 // Fast separable 2-pass blur (LiquidClear = sharper lens, DarkGlass/LightGlass = silky frost)

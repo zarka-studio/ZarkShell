@@ -61,15 +61,97 @@ namespace AuraBar
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
 
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
+
+        public static void GetPrimaryScreenPhysicalSize(out int width, out int height)
+        {
+            width = 1920;
+            height = 1080;
+            try
+            {
+                int cx = GetSystemMetrics(0);
+                int cy = GetSystemMetrics(1);
+                if (cx >= 640 && cy >= 480) { width = cx; height = cy; return; }
+                var b = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                if (b.Width >= 640 && b.Height >= 480) { width = b.Width; height = b.Height; }
+            }
+            catch { }
+        }
+
+        private static bool TryReadPngDimensions(string path, out int w, out int h)
+        {
+            w = 0; h = 0;
+            try
+            {
+                if (!File.Exists(path)) return false;
+                var fi = new FileInfo(path);
+                if (fi.Length < 10000) return false;
+                byte[] hdr = new byte[24];
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    if (fs.Read(hdr, 0, 24) < 24) return false;
+                }
+                if (hdr[0] != 0x89 || hdr[1] != 0x50 || hdr[2] != 0x4E || hdr[3] != 0x47) return false;
+                w = (hdr[16] << 24) | (hdr[17] << 16) | (hdr[18] << 8) | hdr[19];
+                h = (hdr[20] << 24) | (hdr[21] << 16) | (hdr[22] << 8) | hdr[23];
+                return w > 0 && h > 0;
+            }
+            catch { return false; }
+        }
+
         public static string EnsurePresetWallpaperFile(string presetId)
         {
             Directory.CreateDirectory(WallpaperDir);
             string outPath = Path.Combine(WallpaperDir, "studio_" + presetId + ".png");
-            if (File.Exists(outPath) && new FileInfo(outPath).Length > 10000)
+            int targetW, targetH;
+            GetPrimaryScreenPhysicalSize(out targetW, out targetH);
+            int curW, curH;
+            if (TryReadPngDimensions(outPath, out curW, out curH) && curW == targetW && curH == targetH)
                 return outPath;
 
-            GeneratePresetBitmap(presetId, outPath, 1920, 1080);
+            GeneratePresetBitmap(presetId, outPath, targetW, targetH);
             return outPath;
+        }
+
+        public static void RefreshStudioWallpaperForCurrentScreen(AppConfig cfg)
+        {
+            if (cfg == null) return;
+            try
+            {
+                string activeId = null;
+                foreach (var p in GetAllPresets())
+                {
+                    if (string.Equals(p.Name, cfg.AccentName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        activeId = p.Id;
+                        break;
+                    }
+                }
+                if (string.IsNullOrEmpty(activeId))
+                {
+                    string curWp = NativeMethods.GetWallpaperPath();
+                    if (!string.IsNullOrEmpty(curWp))
+                    {
+                        string fn = Path.GetFileName(curWp);
+                        if (fn.StartsWith("studio_", StringComparison.OrdinalIgnoreCase) && fn.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                            activeId = fn.Substring(7, fn.Length - 11);
+                    }
+                }
+                if (!string.IsNullOrEmpty(activeId))
+                {
+                    string outPath = Path.Combine(WallpaperDir, "studio_" + activeId + ".png");
+                    int targetW, targetH;
+                    GetPrimaryScreenPhysicalSize(out targetW, out targetH);
+                    int curW, curH;
+                    if (!TryReadPngDimensions(outPath, out curW, out curH) || curW != targetW || curH != targetH)
+                    {
+                        GeneratePresetBitmap(activeId, outPath, targetW, targetH);
+                        ApplyWallpaperEverywhere(outPath, cfg.WallpaperFitMode);
+                    }
+                }
+            }
+            catch { }
         }
 
         private static void GeneratePresetBitmap(string presetId, string outPath, int w, int h)
@@ -246,6 +328,7 @@ namespace AuraBar
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 var rng = new Random(id.GetHashCode() & 0x7FFFFFFF);
+                float sc = Math.Max(0.55f, Math.Min(w / 1920f, h / 1080f));
 
                 if (id == "sunset_peaks")
                 {
@@ -272,7 +355,7 @@ namespace AuraBar
                         float sx = (float)(rng.NextDouble() * w);
                         float sy = (float)(rng.NextDouble() * h * 0.36);
                         int a = rng.Next(40, 155);
-                        float sr = (float)(1.0 + rng.NextDouble() * 1.8);
+                        float sr = (float)((1.0 + rng.NextDouble() * 1.8) * sc);
                         using (var sb = new SolidBrush(Color.FromArgb(a, 255, 244, 228))) g.FillEllipse(sb, sx, sy, sr, sr);
                     }
                     // Silky smooth radial sunset bloom (zero stepped rings!)
@@ -298,11 +381,11 @@ namespace AuraBar
                     DrawRadialGlow(g, sunX, lakeY + 12, sunR * 2.8f, h * 0.08f, Color.FromArgb(140, 255, 175, 108), 0.12f);
                     for (int r = 0; r < 14; r++)
                     {
-                        float ry = lakeY + 8 + r * 8.5f;
+                        float ry = lakeY + (8f + r * 8.5f) * sc;
                         float rw = sunR * (1.8f - r * 0.09f);
-                        if (rw <= 12) break;
+                        if (rw <= 12f * sc) break;
                         using (var rp = new SolidBrush(Color.FromArgb(Math.Max(18, 115 - r * 7), 255, 205, 138)))
-                            g.FillRectangle(rp, sunX - rw * 0.5f + (float)Math.Sin(r * 2.1) * 14f, ry, rw, 2.2f);
+                            g.FillRectangle(rp, sunX - rw * 0.5f + (float)Math.Sin(r * 2.1) * 14f * sc, ry, rw, Math.Max(1.2f, 2.2f * sc));
                     }
                 }
                 else if (id == "aurora_night")
@@ -320,7 +403,7 @@ namespace AuraBar
                     {
                         float sx = (float)(rng.NextDouble() * w);
                         float sy = (float)(rng.NextDouble() * h * 0.68);
-                        float sr = (float)(0.9 + rng.NextDouble() * 2.1);
+                        float sr = (float)((0.9 + rng.NextDouble() * 2.1) * sc);
                         int a = rng.Next(70, 235);
                         using (var sb = new SolidBrush(Color.FromArgb(a, 226, 244, 255))) g.FillEllipse(sb, sx, sy, sr, sr);
                     }
@@ -331,7 +414,7 @@ namespace AuraBar
                     DrawAuroraCurtain(g, w, h, 0.43f, 0.16f, Color.FromArgb(85, 167, 139, 250), Color.FromArgb(50, 45, 212, 191), 4.1f);
 
                     // Silky Moon Glow (zero hard edge ring!)
-                    float mx = w * 0.77f, my = h * 0.21f, mr = 36f;
+                    float mx = w * 0.77f, my = h * 0.21f, mr = 36f * sc;
                     DrawRadialGlow(g, mx, my, mr * 5.8f, mr * 5.8f, Color.FromArgb(72, 186, 230, 253), 0.08f);
                     DrawRadialGlow(g, mx, my, mr * 2.2f, mr * 2.2f, Color.FromArgb(115, 224, 242, 254), 0.18f);
                     using (var mb = new SolidBrush(Color.FromArgb(245, 240, 250, 255))) g.FillEllipse(mb, mx - mr, my - mr, mr * 2, mr * 2);
@@ -403,10 +486,10 @@ namespace AuraBar
                     DrawMountainLayer(g, w, h, 0.86f, 0.07f, 7, 73, Color.FromArgb(228, 182, 148, 184), Color.FromArgb(245, 152, 122, 162));
 
                     // Delicate Top-Right Sakura Branch & Blossoms Framing
-                    using (var branchPen = new Pen(Color.FromArgb(175, 118, 76, 98), 7f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    using (var branchPen = new Pen(Color.FromArgb(175, 118, 76, 98), 7f * sc) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                     {
-                        g.DrawBezier(branchPen, new PointF(w + 20, h * 0.06f), new PointF(w * 0.88f, h * 0.12f), new PointF(w * 0.80f, h * 0.17f), new PointF(w * 0.72f, h * 0.14f));
-                        branchPen.Width = 4f;
+                        g.DrawBezier(branchPen, new PointF(w + 20 * sc, h * 0.06f), new PointF(w * 0.88f, h * 0.12f), new PointF(w * 0.80f, h * 0.17f), new PointF(w * 0.72f, h * 0.14f));
+                        branchPen.Width = 4f * sc;
                         g.DrawBezier(branchPen, new PointF(w * 0.86f, h * 0.12f), new PointF(w * 0.83f, h * 0.20f), new PointF(w * 0.80f, h * 0.24f), new PointF(w * 0.77f, h * 0.27f));
                     }
                     float[,] clusterPts = { { 0.94f, 0.08f }, { 0.89f, 0.11f }, { 0.84f, 0.14f }, { 0.79f, 0.16f }, { 0.74f, 0.14f }, { 0.83f, 0.20f }, { 0.79f, 0.25f } };
@@ -415,9 +498,9 @@ namespace AuraBar
                         float bx = w * clusterPts[c, 0], by = h * clusterPts[c, 1];
                         for (int b = 0; b < 7; b++)
                         {
-                            float ox = (float)((rng.NextDouble() - 0.5) * 46);
-                            float oy = (float)((rng.NextDouble() - 0.5) * 34);
-                            float br = (float)(12 + rng.NextDouble() * 14);
+                            float ox = (float)((rng.NextDouble() - 0.5) * 46 * sc);
+                            float oy = (float)((rng.NextDouble() - 0.5) * 34 * sc);
+                            float br = (float)((12 + rng.NextDouble() * 14) * sc);
                             using (var bb = new SolidBrush(Color.FromArgb(rng.Next(155, 230), 252, rng.Next(178, 210), rng.Next(202, 228))))
                                 g.FillEllipse(bb, bx + ox - br / 2f, by + oy - br / 2f, br, br);
                         }
@@ -428,7 +511,7 @@ namespace AuraBar
                     {
                         float px = (float)(rng.NextDouble() * w);
                         float py = (float)(rng.NextDouble() * h * 0.88);
-                        float pw = (float)(7 + rng.NextDouble() * 11);
+                        float pw = (float)((7 + rng.NextDouble() * 11) * sc);
                         float ph = pw * 0.52f;
                         float ang = (float)(rng.NextDouble() * 360);
                         int a = rng.Next(120, 220);
@@ -452,7 +535,7 @@ namespace AuraBar
                     {
                         float sx = (float)(rng.NextDouble() * w);
                         float sy = (float)(rng.NextDouble() * h * 0.55);
-                        float sr = (float)(1.0 + rng.NextDouble() * 1.9);
+                        float sr = (float)((1.0 + rng.NextDouble() * 1.9) * sc);
                         using (var sb = new SolidBrush(Color.FromArgb(rng.Next(70, 215), 210, 240, 255)))
                             g.FillEllipse(sb, sx, sy, sr, sr);
                     }
@@ -469,7 +552,7 @@ namespace AuraBar
                     for (int sl = 0; sl < 6; sl++)
                     {
                         float syLine = cy + sr2 * (0.08f + sl * 0.135f);
-                        float shLine = 3.5f + sl * 2.4f;
+                        float shLine = (3.5f + sl * 2.4f) * sc;
                         using (var cut = new SolidBrush(Color.FromArgb(245, 42, 12, 66)))
                             g.FillRectangle(cut, cx - sr2 - 2, syLine, sr2 * 2 + 4, shLine);
                     }
@@ -482,12 +565,12 @@ namespace AuraBar
                     // Glowing Horizon Bloom
                     float horizonY = h * 0.62f;
                     DrawRadialGlow(g, cx, horizonY, w * 0.62f, h * 0.055f, Color.FromArgb(135, 236, 72, 153), 0.2f);
-                    DrawRadialGlow(g, cx, horizonY + 12, w * 0.55f, h * 0.045f, Color.FromArgb(95, 6, 182, 212), 0.2f);
+                    DrawRadialGlow(g, cx, horizonY + 12 * sc, w * 0.55f, h * 0.045f, Color.FromArgb(95, 6, 182, 212), 0.2f);
 
                     // Perspective Neon Grid
-                    using (var cyanGlow = new Pen(Color.FromArgb(48, 6, 182, 212), 5.0f))
-                    using (var cyanPen = new Pen(Color.FromArgb(175, 34, 211, 238), 1.6f))
-                    using (var pinkPen = new Pen(Color.FromArgb(225, 244, 114, 182), 2.4f))
+                    using (var cyanGlow = new Pen(Color.FromArgb(48, 6, 182, 212), 5.0f * sc))
+                    using (var cyanPen = new Pen(Color.FromArgb(175, 34, 211, 238), 1.6f * sc))
+                    using (var pinkPen = new Pen(Color.FromArgb(225, 244, 114, 182), 2.4f * sc))
                     {
                         g.DrawLine(pinkPen, 0, horizonY, w, horizonY);
                         for (int i = 1; i <= 11; i++)
@@ -581,18 +664,27 @@ namespace AuraBar
         /// <summary>
         /// Applies a wallpaper image across ALL Windows 11 Virtual Desktops AND the Lock Screen cleanly.
         /// </summary>
-        public static void ApplyWallpaperEverywhere(string imagePath)
+        public static void ApplyWallpaperEverywhere(string imagePath, string fitMode = "Fill")
         {
             if (string.IsNullOrEmpty(imagePath) || !File.Exists(imagePath)) return;
+            imagePath = Path.GetFullPath(imagePath);
+            string styleVal = "10"; // Fill
+            switch ((fitMode ?? "Fill").Trim().ToLowerInvariant())
+            {
+                case "fit": styleVal = "6"; break;
+                case "stretch": styleVal = "2"; break;
+                case "center": styleVal = "0"; break;
+                default: styleVal = "10"; break;
+            }
 
             try
             {
-                // 1. Set Fill mode in registry
+                // 1. Set WallpaperStyle mode in registry
                 using (var desk = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", true))
                 {
                     if (desk != null)
                     {
-                        desk.SetValue("WallpaperStyle", "10");
+                        desk.SetValue("WallpaperStyle", styleVal);
                         desk.SetValue("TileWallpaper", "0");
                     }
                 }
