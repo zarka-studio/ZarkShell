@@ -1,5 +1,17 @@
 # Changelog — ZarkaShell by Zarka Studio
 
+## v1.2.0 (2026-12-20)
+Pembersih sampah permanen 1-klik, penyesuaian wallpaper sesuai layar, perbaikan tata letak bar/flyout, dan peningkatan stabilitas sistem.
+
+### Fitur & Perbaikan Baru
+- **Pembersih Sampah Permanen 1-Klik (`JunkCleaner`):** Hapus langsung file di `%TEMP%`, `Windows\Temp`, `Prefetch`, `CrashDumps`/WER, cache GPU/Explorer, `SoftwareDistribution\Download`, opsional `Recent`, dan `Recycle Bin` tanpa melalui Recycle Bin (dengan dukungan elevasi UAC `--clean-admin` untuk folder terproteksi). Dapat diakses dari `Alt+Space`, `SystemStatsFlyout`, dan Desktop HUD.
+- **Wallpaper Studio Adaptif Layar & Mode Penyesuaian (`WallpaperFitMode`):** Semua preset wallpaper Studio kini dirender mengikuti resolusi layar aktual (termasuk saat startup dan `DisplaySettingsChanged`), mendukung 4 mode tampilan (`Fill` / *Penuh*, `Fit` / *Pas Utuh*, `Stretch` / *Rentang*, `Center` / *Tengah*), serta menyelaraskan analisis kaca dan warna aksen pada DPI aktual.
+- **Tata Letak Bar, Radius Konsentris, & Flyout Presisi:** Menyesuaikan tinggi dock (`44` DIP) dan margin agar kapsul bar tidak menimpa jendela maximize, menyamakan kelengkungan kapsul toggle terhadap tepi luar, dan menyelaraskan jangkar `GlassFlyoutBase`, `SystemStatsFlyout`, `JunkCleanerFlyout`, `HoverPreviewPopup`, serta `WindowPreviewPopup` untuk posisi bar atas maupun bawah.
+- **Stabilitas, Keamanan, & HUD Responsif:**
+  - Pemulihan error channel render WPF `DUCE.Channel.SyncFlush()` (`OutOfMemoryException`) di `Program.cs` dengan fallback `RenderMode.SoftwareOnly`.
+  - Ukuran `DesktopWidgetWindow` kini responsif pada layar beresolusi kecil atau DPI tinggi.
+  - Perbaikan struct P/Invoke `DWM_THUMBNAIL_PROPERTIES`, COM `IAudioEndpointVolume`, thread-safety cache, atomicity `ConfigManager`, fallback jadwal sholat, dan sinkronisasi shortcut/Task Scheduler pada silent upgrade `ZarkaShellSetup`.
+
 ## v1.1.0 (2026-12-14)
 Pembaruan pengalaman preview jendela & notifikasi update yang jauh lebih informatif.
 

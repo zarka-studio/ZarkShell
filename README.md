@@ -41,12 +41,12 @@ Tekan **`Alt + Space`** dari aplikasi mana saja untuk:
 > **Paling Mudah (Tanpa Coding / Tanpa CMD):** Langsung unduh file siap pakai di halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)**.
 
 ### Opsi A — Installer Resmi (Disarankan)
-1. Buka halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)** dan unduh **`ZarkaShell-Setup-v1.1.0-x64.exe`**.
+1. Buka halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)** dan unduh **`ZarkaShell-Setup-v1.2.0-x64.exe`**.
 2. Jalankan file installer (tidak perlu hak Administrator / UAC).
 3. Selesai! ZarkaShell terpasang rapi di `%LOCALAPPDATA%\ZarkaShell`, terdaftar di **Windows Settings → Installed Apps**, lengkap dengan opsi **Uninstall** bersih.
 
 ### Opsi B — Versi Portabel (Tanpa Instalasi)
-1. Unduh **`ZarkaShell-v1.1.0-Portable-x64.zip`** dari halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)**.
+1. Unduh **`ZarkaShell-v1.2.0-Portable-x64.zip`** dari halaman **[Releases](https://github.com/zarkasih081/ZarkShell/releases)**.
 2. Ekstrak ke folder mana saja, lalu jalankan **`ZarkaShell.exe`**.
 
 > **Catatan Windows SmartScreen:** Karena aplikasi indie open-source ini belum menggunakan sertifikat *code-signing* berbayar, Windows SmartScreen mungkin menampilkan peringatan *"Windows protected your PC"* pada klik pertama. Klik **More info → Run anyway** (atau verifikasi hash melalui `SHA256SUMS.txt` / kompilasi langsung dari source di bawah).
