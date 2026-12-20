@@ -18,8 +18,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Zarka Studio")]
 [assembly: AssemblyProduct("ZarkaShell")]
 [assembly: AssemblyCopyright("Copyright © 2026 Zarka Studio")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace ZarkaShellSetup
 {
@@ -60,7 +60,7 @@ namespace ZarkaShellSetup
 
     public class SetupWindow : Window
     {
-        private const string AppVersion = "1.1.0";
+        private const string AppVersion = "1.2.0";
         private static readonly string InstallDir = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZarkaShell");
         private static readonly string AppDataDir = System.IO.Path.Combine(
@@ -308,6 +308,7 @@ namespace ZarkaShellSetup
             root.Child = outer;
             Content = root;
 
+            Closing += (s, e) => { if (_busy) e.Cancel = true; };
             Closed += (s, e) =>
             {
                 if (_uninstall && _done)
@@ -363,7 +364,17 @@ namespace ZarkaShellSetup
                 }
 
                 RegisterAddRemovePrograms(targetExe, uninstExe);
-                Process.Start(new ProcessStartInfo(targetExe) { UseShellExecute = true });
+                CreateShortcut(StartMenuLink, targetExe, "ZarkaShell — Desktop & Wallpaper Dashboard by Zarka Studio");
+                try
+                {
+                    using (var rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false))
+                    {
+                        if (rk != null && (rk.GetValue("ZarkaShell") != null || rk.GetValue("AuraBar") != null))
+                            RegisterAutoStart(targetExe);
+                    }
+                }
+                catch { }
+                using (var p = Process.Start(new ProcessStartInfo(targetExe) { UseShellExecute = true })) { }
 
                 // Clean up temporary downloaded updater executable inside %APPDATA%\ZarkaShell\updates\
                 string updatesRoot = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppDataDir, "updates"));
@@ -395,7 +406,8 @@ namespace ZarkaShellSetup
                 };
                 psi.EnvironmentVariables["ZARKASHELL_CLEANUP_FILE"] = filePath;
                 psi.EnvironmentVariables["ZARKASHELL_UNINST_PID"] = Process.GetCurrentProcess().Id.ToString();
-                Process.Start(psi);
+                psi.WorkingDirectory = System.IO.Path.GetTempPath();
+                using (var p = Process.Start(psi)) { }
             }
             catch { }
         }
@@ -435,11 +447,15 @@ namespace ZarkaShellSetup
                         SetStep("Mengatur startup kilat ZarkaShell...", 92);
                         RegisterAutoStart(targetExe);
                     }
+                    else
+                    {
+                        RemoveAutoStart();
+                    }
 
                     if (launchAfter)
                     {
                         SetStep("Menjalankan ZarkaShell...", 98);
-                        Process.Start(new ProcessStartInfo(targetExe) { UseShellExecute = true });
+                        using (var p = Process.Start(new ProcessStartInfo(targetExe) { UseShellExecute = true })) { }
                     }
                 });
 
@@ -519,6 +535,7 @@ namespace ZarkaShellSetup
                 foreach (var p in Process.GetProcessesByName(name))
                 {
                     try { p.CloseMainWindow(); } catch { }
+                    finally { p.Dispose(); }
                 }
             }
             System.Threading.Thread.Sleep(450);
@@ -526,10 +543,19 @@ namespace ZarkaShellSetup
             {
                 foreach (var p in Process.GetProcessesByName(name))
                 {
-                    try { p.Kill(); } catch { }
+                    try
+                    {
+                        if (!p.HasExited)
+                        {
+                            p.Kill();
+                            p.WaitForExit(4000);
+                        }
+                    }
+                    catch { }
+                    finally { p.Dispose(); }
                 }
             }
-            System.Threading.Thread.Sleep(250);
+            System.Threading.Thread.Sleep(150);
         }
 
         private static void ExtractEmbeddedPayload(string resourceName, string destPath)
@@ -715,11 +741,15 @@ namespace ZarkaShellSetup
                 {
                     CreateNoWindow = true,
                     UseShellExecute = false,
-                    WindowStyle = ProcessWindowStyle.Hidden
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    WorkingDirectory = System.IO.Path.GetTempPath()
                 };
                 psi.EnvironmentVariables["ZARKASHELL_CLEANUP_DIR"] = fullDir;
-                psi.EnvironmentVariables["ZARKASHELL_UNINST_PID"] = Process.GetCurrentProcess().Id.ToString();
-                Process.Start(psi);
+                using (var cur = Process.GetCurrentProcess())
+                {
+                    psi.EnvironmentVariables["ZARKASHELL_UNINST_PID"] = cur.Id.ToString();
+                }
+                using (var p = Process.Start(psi)) { }
             }
             catch { }
         }

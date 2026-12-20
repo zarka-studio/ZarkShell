@@ -226,7 +226,11 @@ namespace AuraBar
         private class TimeoutWebClient : WebClient
         {
             private readonly int _timeoutMs;
-            public TimeoutWebClient(int timeoutMs = 8000) { _timeoutMs = timeoutMs; }
+            public TimeoutWebClient(int timeoutMs = 8000)
+            {
+                _timeoutMs = timeoutMs;
+                Encoding = System.Text.Encoding.UTF8;
+            }
             protected override WebRequest GetWebRequest(Uri address)
             {
                 var req = base.GetWebRequest(address);
@@ -242,10 +246,25 @@ namespace AuraBar
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                 if (!TryFetchPrayerForCity(city, today) && !string.Equals(city, "Jakarta", StringComparison.OrdinalIgnoreCase))
                 {
-                    TryFetchPrayerForCity("Jakarta", today);
+                    if (!TryFetchPrayerByAddress(city + ", Indonesia", city, today))
+                        TryFetchPrayerForCity("Jakarta", today);
                 }
             }
             catch { }
+        }
+
+        private bool TryFetchPrayerByAddress(string address, string displayCity, string today)
+        {
+            try
+            {
+                using (var wc = new TimeoutWebClient(8000))
+                {
+                    wc.Headers.Add("User-Agent", "ZarkaShell/1.0");
+                    string url = "https://api.aladhan.com/v1/timingsByAddress?address=" + Uri.EscapeDataString(address) + "&method=20";
+                    return ParseAndStorePrayerJson(wc.DownloadString(url), displayCity, today);
+                }
+            }
+            catch { return false; }
         }
 
         private bool TryFetchPrayerForCity(string city, string today)
@@ -257,36 +276,41 @@ namespace AuraBar
                     wc.Headers.Add("User-Agent", "ZarkaShell/1.0");
                     // Method 20 = Kemenag RI (Kementerian Agama Republik Indonesia)
                     string url = "https://api.aladhan.com/v1/timingsByCity?city=" + Uri.EscapeDataString(city) + "&country=Indonesia&method=20";
-                    string json = wc.DownloadString(url);
-                    var ser = new JavaScriptSerializer();
-                    var root = ser.DeserializeObject(json) as Dictionary<string, object>;
-                    if (root == null || !root.ContainsKey("data")) return false;
-                    var data = root["data"] as Dictionary<string, object>;
-                    if (data == null || !data.ContainsKey("timings")) return false;
-                    var tMap = data["timings"] as Dictionary<string, object>;
-                    if (tMap == null) return false;
-
-                    var parsed = new Dictionary<string, TimeSpan>();
-                    TryAddPrayer(tMap, "Fajr", "Subuh", parsed);
-                    TryAddPrayer(tMap, "Dhuhr", "Dzuhur", parsed);
-                    TryAddPrayer(tMap, "Asr", "Ashar", parsed);
-                    TryAddPrayer(tMap, "Maghrib", "Maghrib", parsed);
-                    TryAddPrayer(tMap, "Isha", "Isya", parsed);
-
-                    if (parsed.Count >= 5)
-                    {
-                        PrayerTimes = new PrayerTimesInfo
-                        {
-                            Loaded = true,
-                            DateKey = today,
-                            City = city,
-                            Timings = parsed
-                        };
-                        return true;
-                    }
+                    return ParseAndStorePrayerJson(wc.DownloadString(url), city, today);
                 }
             }
             catch { }
+            return false;
+        }
+
+        private bool ParseAndStorePrayerJson(string json, string city, string today)
+        {
+            var ser = new JavaScriptSerializer();
+            var root = ser.DeserializeObject(json) as Dictionary<string, object>;
+            if (root == null || !root.ContainsKey("data")) return false;
+            var data = root["data"] as Dictionary<string, object>;
+            if (data == null || !data.ContainsKey("timings")) return false;
+            var tMap = data["timings"] as Dictionary<string, object>;
+            if (tMap == null) return false;
+
+            var parsed = new Dictionary<string, TimeSpan>();
+            TryAddPrayer(tMap, "Fajr", "Subuh", parsed);
+            TryAddPrayer(tMap, "Dhuhr", "Dzuhur", parsed);
+            TryAddPrayer(tMap, "Asr", "Ashar", parsed);
+            TryAddPrayer(tMap, "Maghrib", "Maghrib", parsed);
+            TryAddPrayer(tMap, "Isha", "Isya", parsed);
+
+            if (parsed.Count >= 5)
+            {
+                PrayerTimes = new PrayerTimesInfo
+                {
+                    Loaded = true,
+                    DateKey = today,
+                    City = city,
+                    Timings = parsed
+                };
+                return true;
+            }
             return false;
         }
 
@@ -297,7 +321,7 @@ namespace AuraBar
             int sp = s.IndexOf(' ');
             if (sp > 0) s = s.Substring(0, sp);
             TimeSpan ts;
-            if (TimeSpan.TryParse(s, out ts)) dst[idName] = ts;
+            if (TimeSpan.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, out ts)) dst[idName] = ts;
         }
 
         public void RefreshWeatherIfNeeded(string preferredCity, bool force = false)
@@ -326,8 +350,9 @@ namespace AuraBar
                     var curArr = root["current_condition"] as object[];
                     if (curArr == null || curArr.Length == 0) return;
                     var cur = curArr[0] as Dictionary<string, object>;
+                    if (cur == null) return;
 
-                    string tempC = cur.ContainsKey("temp_C") ? cur["temp_C"].ToString() + "°" : "29°";
+                    string tempC = (cur.ContainsKey("temp_C") && cur["temp_C"] != null) ? cur["temp_C"].ToString() + "°" : "29°";
                     string desc = "Cerah";
                     if (cur.ContainsKey("weatherDesc"))
                     {
@@ -335,11 +360,12 @@ namespace AuraBar
                         if (dArr != null && dArr.Length > 0)
                         {
                             var dObj = dArr[0] as Dictionary<string, object>;
-                            if (dObj != null && dObj.ContainsKey("value")) desc = dObj["value"].ToString().Trim();
+                            if (dObj != null && dObj.ContainsKey("value") && dObj["value"] != null) desc = dObj["value"].ToString().Trim();
                         }
                     }
 
                     string city = preferredCity;
+                    string region = "";
                     if (string.IsNullOrWhiteSpace(city) && root.ContainsKey("nearest_area"))
                     {
                         var aArr = root["nearest_area"] as object[];
@@ -352,7 +378,16 @@ namespace AuraBar
                                 if (nArr != null && nArr.Length > 0)
                                 {
                                     var nObj = nArr[0] as Dictionary<string, object>;
-                                    if (nObj != null && nObj.ContainsKey("value")) city = nObj["value"].ToString().Trim();
+                                    if (nObj != null && nObj.ContainsKey("value") && nObj["value"] != null) city = nObj["value"].ToString().Trim();
+                                }
+                            }
+                            if (aObj != null && aObj.ContainsKey("region"))
+                            {
+                                var rArr = aObj["region"] as object[];
+                                if (rArr != null && rArr.Length > 0)
+                                {
+                                    var rObj = rArr[0] as Dictionary<string, object>;
+                                    if (rObj != null && rObj.ContainsKey("value") && rObj["value"] != null) region = rObj["value"].ToString().Trim();
                                 }
                             }
                         }
@@ -370,15 +405,15 @@ namespace AuraBar
                             {
                                 var wd = wArr[i] as Dictionary<string, object>;
                                 if (wd == null) continue;
-                                string minC = wd.ContainsKey("mintempC") ? wd["mintempC"].ToString() : "--";
-                                string maxC = wd.ContainsKey("maxtempC") ? wd["maxtempC"].ToString() : "--";
+                                string minC = (wd.ContainsKey("mintempC") && wd["mintempC"] != null) ? wd["mintempC"].ToString() : "--";
+                                string maxC = (wd.ContainsKey("maxtempC") && wd["maxtempC"] != null) ? wd["maxtempC"].ToString() : "--";
                                 if (i == 0) hiLo = "H:" + maxC + "° L:" + minC + "°";
 
                                 string dayLbl = i == 0 ? "Hari Ini" : (i == 1 ? "Besok" : "Lusa");
-                                if (wd.ContainsKey("date"))
+                                if (wd.ContainsKey("date") && wd["date"] != null)
                                 {
                                     DateTime parsedDt;
-                                    if (DateTime.TryParse(wd["date"].ToString(), out parsedDt) && i >= 2)
+                                    if (DateTime.TryParse(wd["date"].ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out parsedDt) && i >= 2)
                                         dayLbl = parsedDt.ToString("dddd", idCult);
                                 }
 
@@ -395,7 +430,7 @@ namespace AuraBar
                                             if (hd != null && hd.Length > 0)
                                             {
                                                 var hObj = hd[0] as Dictionary<string, object>;
-                                                if (hObj != null && hObj.ContainsKey("value"))
+                                                if (hObj != null && hObj.ContainsKey("value") && hObj["value"] != null)
                                                     dayCond = hObj["value"].ToString().Trim();
                                             }
                                         }
@@ -413,9 +448,9 @@ namespace AuraBar
                         }
                     }
 
-                    string feels = cur.ContainsKey("FeelsLikeC") ? cur["FeelsLikeC"].ToString() + "°" : tempC;
-                    string hum = cur.ContainsKey("humidity") ? cur["humidity"].ToString() + "%" : "--";
-                    string wind = cur.ContainsKey("windspeedKmph") ? cur["windspeedKmph"].ToString() + " km/j" : "--";
+                    string feels = (cur.ContainsKey("FeelsLikeC") && cur["FeelsLikeC"] != null) ? cur["FeelsLikeC"].ToString() + "°" : tempC;
+                    string hum = (cur.ContainsKey("humidity") && cur["humidity"] != null) ? cur["humidity"].ToString() + "%" : "--";
+                    string wind = (cur.ContainsKey("windspeedKmph") && cur["windspeedKmph"] != null) ? cur["windspeedKmph"].ToString() + " km/j" : "--";
 
                     Weather = new WeatherInfo
                     {
@@ -435,7 +470,13 @@ namespace AuraBar
                     if (string.IsNullOrWhiteSpace(preferredCity) && !string.IsNullOrWhiteSpace(city) &&
                         !string.Equals(PrayerTimes.City, city, StringComparison.OrdinalIgnoreCase))
                     {
-                        Task.Run(() => FetchPrayerTimesWorker(city, DateTime.Today.ToString("yyyy-MM-dd")));
+                        string queryAddr = !string.IsNullOrWhiteSpace(region) ? (city + ", " + region + ", Indonesia") : (city + ", Indonesia");
+                        Task.Run(() =>
+                        {
+                            string today = DateTime.Today.ToString("yyyy-MM-dd");
+                            if (!TryFetchPrayerForCity(city, today) && !TryFetchPrayerByAddress(queryAddr, city, today))
+                                TryFetchPrayerForCity("Jakarta", today);
+                        });
                     }
                 }
             }
@@ -506,18 +547,30 @@ namespace AuraBar
                     if (ni.OperationalStatus != OperationalStatus.Up) continue;
                     if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
                         ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
-                    var st = ni.GetIPv4Statistics();
-                    totalRecv += st.BytesReceived;
-                    totalSent += st.BytesSent;
+                    try
+                    {
+                        var st = ni.GetIPStatistics();
+                        totalRecv += st.BytesReceived;
+                        totalSent += st.BytesSent;
+                    }
+                    catch { }
                 }
                 var now = DateTime.Now;
                 if (_prevNetTime != DateTime.MinValue)
                 {
                     double secs = (now - _prevNetTime).TotalSeconds;
-                    if (secs > 0.3 && totalRecv >= _prevNetRecv && totalSent >= _prevNetSent)
+                    if (secs > 0.3)
                     {
-                        DownloadKBps = ((totalRecv - _prevNetRecv) / 1024.0) / secs;
-                        UploadKBps = ((totalSent - _prevNetSent) / 1024.0) / secs;
+                        if (totalRecv >= _prevNetRecv && totalSent >= _prevNetSent)
+                        {
+                            DownloadKBps = ((totalRecv - _prevNetRecv) / 1024.0) / secs;
+                            UploadKBps = ((totalSent - _prevNetSent) / 1024.0) / secs;
+                        }
+                        else
+                        {
+                            DownloadKBps = 0;
+                            UploadKBps = 0;
+                        }
                     }
                 }
                 _prevNetRecv = totalRecv;
@@ -700,7 +753,11 @@ namespace AuraBar
         {
             try
             {
-                string exe = Process.GetCurrentProcess().MainModule.FileName;
+                string exe;
+                using (var curProc = Process.GetCurrentProcess())
+                {
+                    exe = curProc.MainModule.FileName;
+                }
                 using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
                 {
                     if (key != null)
@@ -810,9 +867,14 @@ namespace AuraBar
             if (s.Contains("applemusic")) return "APPLE MUSIC";
             if (s.Contains("foobar")) return "FOOBAR2000";
             if (s.Contains("musicbee")) return "MUSICBEE";
-            string clean = Path.GetFileNameWithoutExtension(appId);
+            string clean = appId;
             int bang = clean.IndexOf('!');
             if (bang > 0) clean = clean.Substring(0, bang);
+            int slash = clean.LastIndexOfAny(new[] { '\\', '/' });
+            if (slash >= 0 && slash + 1 < clean.Length) clean = clean.Substring(slash + 1);
+            if (clean.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) clean = clean.Substring(0, clean.Length - 4);
+            int underscore = clean.IndexOf('_');
+            if (underscore > 2) clean = clean.Substring(0, underscore);
             if (clean.Length > 14) clean = clean.Substring(0, 14);
             return clean.ToUpperInvariant();
         }
@@ -1062,27 +1124,23 @@ namespace AuraBar
                         info.Thumbnail = _cachedThumbImg;
                         info.DominantColor = _cachedThumbColor;
                     }
-                    else
+                    else if (props.Thumbnail != null)
                     {
-                        _cachedThumbKey = key;
-                        _cachedThumbImg = null;
-                        _cachedThumbColor = null;
-                        if (props.Thumbnail != null)
+                        try
                         {
-                            try
+                            using (var stream = await AwaitWinRt(props.Thumbnail.OpenReadAsync()))
                             {
-                                using (var stream = await AwaitWinRt(props.Thumbnail.OpenReadAsync()))
+                                uint size = (uint)Math.Min(stream.Size, 4 * 1024 * 1024);
+                                if (size > 0)
                                 {
-                                    uint size = (uint)Math.Min(stream.Size, 1024 * 1024);
-                                    if (size > 0)
+                                    using (var reader = new DataReader(stream.GetInputStreamAt(0)))
                                     {
-                                        using (var reader = new DataReader(stream.GetInputStreamAt(0)))
+                                        uint loaded = await AwaitWinRtLoad(reader.LoadAsync(size));
+                                        if (loaded > 0)
                                         {
-                                            await AwaitWinRtLoad(reader.LoadAsync(size));
-                                            byte[] buf = new byte[size];
+                                            byte[] buf = new byte[loaded];
                                             reader.ReadBytes(buf);
-                                            _cachedThumbColor = ExtractDominantColor(buf);
-                                            info.DominantColor = _cachedThumbColor;
+                                            var domCol = ExtractDominantColor(buf);
                                             using (var ms = new MemoryStream(buf))
                                             {
                                                 var bmp = new BitmapImage();
@@ -1092,15 +1150,24 @@ namespace AuraBar
                                                 bmp.StreamSource = ms;
                                                 bmp.EndInit();
                                                 bmp.Freeze();
+                                                _cachedThumbColor = domCol;
                                                 _cachedThumbImg = bmp;
+                                                _cachedThumbKey = key;
+                                                info.DominantColor = domCol;
                                                 info.Thumbnail = bmp;
                                             }
                                         }
                                     }
                                 }
                             }
-                            catch { }
                         }
+                        catch { }
+                    }
+                    else
+                    {
+                        _cachedThumbKey = key;
+                        _cachedThumbImg = null;
+                        _cachedThumbColor = null;
                     }
                 }
             }

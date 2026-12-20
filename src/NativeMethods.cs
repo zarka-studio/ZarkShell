@@ -160,7 +160,7 @@ namespace AuraBar
             public int y;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
         public struct DWM_THUMBNAIL_PROPERTIES
         {
             public int dwFlags;
@@ -379,6 +379,9 @@ namespace AuraBar
         [DllImport("psapi.dll")]
         public static extern bool EmptyWorkingSet(IntPtr hProcess);
 
+        [DllImport("kernel32.dll")]
+        public static extern ulong GetTickCount64();
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern uint SetThreadExecutionState(uint esFlags);
 
@@ -464,7 +467,10 @@ namespace AuraBar
             {
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
-                EmptyWorkingSet(Process.GetCurrentProcess().Handle);
+                using (var cur = Process.GetCurrentProcess())
+                {
+                    EmptyWorkingSet(cur.Handle);
+                }
             }
             catch { }
         }
@@ -669,8 +675,8 @@ namespace AuraBar
                     int srcY = cropY + (int)Math.Round(ry * cropH);
                     int srcW = Math.Max(8, (int)Math.Round(rw * cropW));
                     int srcH = Math.Max(8, (int)Math.Round(rh * cropH));
-                    if (srcX + srcW > srcBmp.Width) srcW = srcBmp.Width - srcX;
-                    if (srcY + srcH > srcBmp.Height) srcH = srcBmp.Height - srcY;
+                    if (srcX + srcW > srcBmp.Width) srcW = Math.Max(1, srcBmp.Width - srcX);
+                    if (srcY + srcH > srcBmp.Height) srcH = Math.Max(1, srcBmp.Height - srcY);
 
                     int targetW = 240;
                     int targetH = Math.Max(24, (int)Math.Round(targetW * ((double)srcH / srcW)));
@@ -1039,7 +1045,7 @@ namespace AuraBar
 
                 uint pid = 0;
                 GetWindowThreadProcessId(fg, out pid);
-                if (pid == (uint)Process.GetCurrentProcess().Id) return false;
+                if (pid == OwnPid) return false;
 
                 var cls = new StringBuilder(64);
                 GetClassName(fg, cls, cls.Capacity);
@@ -1166,7 +1172,10 @@ namespace AuraBar
         {
             string cacheKey = isFull ? "stock::recycler_full" : "stock::recycler_empty";
             ImageSource cached;
-            if (IconCache.TryGetValue(cacheKey, out cached)) return cached;
+            lock (_iconCacheLock)
+            {
+                if (IconCache.TryGetValue(cacheKey, out cached)) return cached;
+            }
 
             try
             {
@@ -1233,7 +1242,7 @@ namespace AuraBar
 
                 uint pid = 0;
                 GetWindowThreadProcessId(fg, out pid);
-                if (pid == (uint)Process.GetCurrentProcess().Id) return false;
+                if (pid == OwnPid) return false;
 
                 var cls = new StringBuilder(64);
                 GetClassName(fg, cls, cls.Capacity);
@@ -1256,8 +1265,11 @@ namespace AuraBar
 
         private static void CacheIconBounded(string key, ImageSource img)
         {
-            if (IconCache.Count >= 140) IconCache.Clear();
-            IconCache[key] = img;
+            lock (_iconCacheLock)
+            {
+                if (IconCache.Count >= 140) IconCache.Clear();
+                IconCache[key] = img;
+            }
         }
 
         private static ImageSource ExtractIconFromLocation(string filePath, int iconIndex)
@@ -1379,7 +1391,10 @@ namespace AuraBar
             if (string.IsNullOrEmpty(path)) return null;
             string cacheKey = "clean::" + path;
             ImageSource cached;
-            if (IconCache.TryGetValue(cacheKey, out cached)) return cached;
+            lock (_iconCacheLock)
+            {
+                if (IconCache.TryGetValue(cacheKey, out cached)) return cached;
+            }
 
             try
             {
@@ -1484,13 +1499,17 @@ namespace AuraBar
             return results;
         }
 
+        private static readonly object _iconCacheLock = new object();
         private static readonly Dictionary<string, ImageSource> IconCache = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
 
         public static ImageSource GetFileIcon(string path)
         {
             if (string.IsNullOrEmpty(path)) return null;
             ImageSource cached;
-            if (IconCache.TryGetValue(path, out cached)) return cached;
+            lock (_iconCacheLock)
+            {
+                if (IconCache.TryGetValue(path, out cached)) return cached;
+            }
 
             try
             {
@@ -1577,8 +1596,13 @@ namespace AuraBar
             public DateTime Stamp;
         }
 
+        private static readonly object _pidCacheLock = new object();
         private static readonly Dictionary<uint, PidInfo> PidCache = new Dictionary<uint, PidInfo>();
-        private static readonly uint OwnPid = (uint)Process.GetCurrentProcess().Id;
+        private static readonly uint OwnPid = InitOwnPid();
+        private static uint InitOwnPid()
+        {
+            using (var p = Process.GetCurrentProcess()) return (uint)p.Id;
+        }
 
         private static string GetProcessExePathLimited(uint pid)
         {
@@ -1604,9 +1628,12 @@ namespace AuraBar
         {
             PidInfo info;
             // Cache per process: avoids opening the process + MainModule + icon lookup every second per window.
-            if (PidCache.TryGetValue(pid, out info) &&
-                (info.Icon != null || (DateTime.Now - info.Stamp).TotalSeconds < 30))
-                return info;
+            lock (_pidCacheLock)
+            {
+                if (PidCache.TryGetValue(pid, out info) &&
+                    (info.Icon != null || (DateTime.Now - info.Stamp).TotalSeconds < 30))
+                    return info;
+            }
 
             info = new PidInfo { ProcName = "", ExePath = "", Stamp = DateTime.Now };
             try
@@ -1627,8 +1654,11 @@ namespace AuraBar
             catch { }
             info.Icon = GetWindowIcon(hwnd, info.ExePath);
 
-            if (PidCache.Count > 80) PidCache.Clear();
-            PidCache[pid] = info;
+            lock (_pidCacheLock)
+            {
+                if (PidCache.Count > 80) PidCache.Clear();
+                PidCache[pid] = info;
+            }
             return info;
         }
 
@@ -1691,14 +1721,17 @@ namespace AuraBar
             }, IntPtr.Zero);
 
             // Prune closed processes from PidCache so Windows PID reuse can never show stale app icons/names!
-            if (PidCache.Count > livePids.Count)
+            lock (_pidCacheLock)
             {
-                var stale = new List<uint>();
-                foreach (var k in PidCache.Keys)
+                if (PidCache.Count > livePids.Count)
                 {
-                    if (!livePids.Contains(k)) stale.Add(k);
+                    var stale = new List<uint>();
+                    foreach (var k in PidCache.Keys)
+                    {
+                        if (!livePids.Contains(k)) stale.Add(k);
+                    }
+                    for (int i = 0; i < stale.Count; i++) PidCache.Remove(stale[i]);
                 }
-                for (int i = 0; i < stale.Count; i++) PidCache.Remove(stale[i]);
             }
 
             return result;
@@ -1785,19 +1818,19 @@ namespace AuraBar
         [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IAudioEndpointVolume
         {
-            int RegisterControlChangeNotify(IntPtr pNotify);
-            int UnregisterControlChangeNotify(IntPtr pNotify);
-            int GetChannelCount(out int pnChannelCount);
-            int SetMasterVolumeLevel(float fLevelDB, Guid pguidEventContext);
-            int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
-            int GetMasterVolumeLevel(out float pfLevelDB);
-            int GetMasterVolumeLevelScalar(out float pfLevel);
-            int SetChannelVolumeLevel(uint nChannel, float fLevelDB, Guid pguidEventContext);
-            int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, Guid pguidEventContext);
-            int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
-            int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
-            int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid pguidEventContext);
-            int GetMute(out bool pbMute);
+            [PreserveSig] int RegisterControlChangeNotify(IntPtr pNotify);
+            [PreserveSig] int UnregisterControlChangeNotify(IntPtr pNotify);
+            [PreserveSig] int GetChannelCount(out int pnChannelCount);
+            [PreserveSig] int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
+            [PreserveSig] int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+            [PreserveSig] int GetMasterVolumeLevel(out float pfLevelDB);
+            [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
+            [PreserveSig] int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
+            [PreserveSig] int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
+            [PreserveSig] int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+            [PreserveSig] int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+            [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
         }
 
         [Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -2172,84 +2205,105 @@ namespace AuraBar
 
         public static bool IsMicMuted()
         {
-            try
+            lock (_audioLock)
             {
-                var ep = GetEndpoint(true);
-                if (ep == null) return false;
-                bool muted;
-                int hr = ep.GetMute(out muted);
-                if (hr != 0) { ResetAudioCache(); return false; }
-                return muted;
+                try
+                {
+                    var ep = GetEndpoint(true);
+                    if (ep == null) return false;
+                    bool muted;
+                    int hr = ep.GetMute(out muted);
+                    if (hr != 0) { ResetAudioCache(); return false; }
+                    return muted;
+                }
+                catch { ResetAudioCache(); return false; }
             }
-            catch { ResetAudioCache(); return false; }
         }
 
         public static void ToggleMicMute()
         {
-            try
+            lock (_audioLock)
             {
-                var ep = GetEndpoint(true);
-                if (ep == null) return;
-                bool muted;
-                ep.GetMute(out muted);
-                ep.SetMute(!muted, Guid.Empty);
+                try
+                {
+                    var ep = GetEndpoint(true);
+                    if (ep == null) return;
+                    bool muted;
+                    ep.GetMute(out muted);
+                    Guid ctx = Guid.Empty;
+                    ep.SetMute(!muted, ref ctx);
+                }
+                catch { ResetAudioCache(); }
             }
-            catch { ResetAudioCache(); }
         }
 
         public static int GetVolumePercent()
         {
-            try
+            lock (_audioLock)
             {
-                var ep = GetEndpoint();
-                if (ep == null) return 0;
-                float scalar;
-                int hr = ep.GetMasterVolumeLevelScalar(out scalar);
-                if (hr != 0) { ResetAudioCache(); return 0; }
-                return (int)Math.Round(scalar * 100f);
+                try
+                {
+                    var ep = GetEndpoint();
+                    if (ep == null) return 0;
+                    float scalar;
+                    int hr = ep.GetMasterVolumeLevelScalar(out scalar);
+                    if (hr != 0) { ResetAudioCache(); return 0; }
+                    return (int)Math.Round(scalar * 100f);
+                }
+                catch { ResetAudioCache(); return 0; }
             }
-            catch { ResetAudioCache(); return 0; }
         }
 
         public static bool IsMuted()
         {
-            try
+            lock (_audioLock)
             {
-                var ep = GetEndpoint();
-                if (ep == null) return false;
-                bool muted;
-                int hr = ep.GetMute(out muted);
-                if (hr != 0) { ResetAudioCache(); return false; }
-                return muted;
+                try
+                {
+                    var ep = GetEndpoint();
+                    if (ep == null) return false;
+                    bool muted;
+                    int hr = ep.GetMute(out muted);
+                    if (hr != 0) { ResetAudioCache(); return false; }
+                    return muted;
+                }
+                catch { ResetAudioCache(); return false; }
             }
-            catch { ResetAudioCache(); return false; }
         }
 
         public static void SetVolumePercent(int pct)
         {
-            try
+            lock (_audioLock)
             {
-                if (pct < 0) pct = 0;
-                if (pct > 100) pct = 100;
-                var ep = GetEndpoint();
-                if (ep == null) return;
-                ep.SetMasterVolumeLevelScalar(pct / 100f, Guid.Empty);
-                if (pct > 0) ep.SetMute(false, Guid.Empty);
+                try
+                {
+                    if (pct < 0) pct = 0;
+                    if (pct > 100) pct = 100;
+                    var ep = GetEndpoint();
+                    if (ep == null) return;
+                    Guid ctx = Guid.Empty;
+                    ep.SetMasterVolumeLevelScalar(pct / 100f, ref ctx);
+                    if (pct > 0) ep.SetMute(false, ref ctx);
+                }
+                catch { ResetAudioCache(); }
             }
-            catch { ResetAudioCache(); }
         }
 
         public static void ToggleMute()
         {
-            try
+            lock (_audioLock)
             {
-                var ep = GetEndpoint();
-                if (ep == null) return;
-                bool muted;
-                ep.GetMute(out muted);
-                ep.SetMute(!muted, Guid.Empty);
+                try
+                {
+                    var ep = GetEndpoint();
+                    if (ep == null) return;
+                    bool muted;
+                    ep.GetMute(out muted);
+                    Guid ctx = Guid.Empty;
+                    ep.SetMute(!muted, ref ctx);
+                }
+                catch { ResetAudioCache(); }
             }
-            catch { ResetAudioCache(); }
         }
     }
 }

@@ -48,6 +48,7 @@ namespace AuraBar
         private const string ReleasesPageUrl = "https://github.com/" + RepoOwner + "/" + RepoName + "/releases";
 
         public static UpdateCheckResult LatestResult { get; private set; }
+        private static readonly object _updateLock = new object();
         public static bool IsUpdating { get; private set; }
 
         public static string GetCurrentVersionString()
@@ -58,7 +59,7 @@ namespace AuraBar
                 if (v != null) return string.Format("{0}.{1}.{2}", v.Major, v.Minor, Math.Max(0, v.Build));
             }
             catch { }
-            return "1.1.0";
+            return "1.2.0";
         }
 
         public static bool IsInstalledMode()
@@ -87,13 +88,15 @@ namespace AuraBar
             if (string.IsNullOrWhiteSpace(raw)) return false;
             string s = raw.Trim();
             if (s.StartsWith("v", StringComparison.OrdinalIgnoreCase)) s = s.Substring(1);
+            int plus = s.IndexOf('+');
+            if (plus > 0) s = s.Substring(0, plus);
             int dash = s.IndexOf('-');
-            if (dash > 0) s = s.Substring(0, dash);
+            if (dash > 0) return false;
             string[] parts = s.Split('.');
             if (parts.Length < 2) return false;
             int maj, min, pat = 0;
             if (!int.TryParse(parts[0], out maj) || !int.TryParse(parts[1], out min)) return false;
-            if (parts.Length >= 3) int.TryParse(parts[2], out pat);
+            if (parts.Length >= 3 && !int.TryParse(parts[2], out pat)) return false;
             ver = new Version(Math.Max(0, maj), Math.Max(0, min), Math.Max(0, pat));
             return true;
         }
@@ -210,18 +213,25 @@ namespace AuraBar
             }
             catch (WebException wex)
             {
-                var httpResp = wex.Response as HttpWebResponse;
-                if (httpResp != null && httpResp.StatusCode == HttpStatusCode.NotFound)
+                try
                 {
-                    // No GitHub Release published yet — treat gracefully as up to date
-                    res.Success = true;
-                    res.HasUpdate = false;
-                    res.ErrorMessage = "Belum ada rilis publik yang dipublikasikan di GitHub.";
-                    LatestResult = res;
+                    var httpResp = wex.Response as HttpWebResponse;
+                    if (httpResp != null && httpResp.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        // No GitHub Release published yet — treat gracefully as up to date
+                        res.Success = true;
+                        res.HasUpdate = false;
+                        res.ErrorMessage = "Belum ada rilis publik yang dipublikasikan di GitHub.";
+                        LatestResult = res;
+                        return res;
+                    }
+                    res.ErrorMessage = "Gagal terhubung ke GitHub (" + wex.Status + ").";
                     return res;
                 }
-                res.ErrorMessage = "Gagal terhubung ke GitHub (" + wex.Status + ").";
-                return res;
+                finally
+                {
+                    if (wex.Response != null) { try { wex.Response.Close(); } catch { } }
+                }
             }
             catch (Exception ex)
             {
@@ -237,8 +247,6 @@ namespace AuraBar
 
         private static UpdateInstallResult DownloadAndInstallWorker(UpdateCheckResult info, Action<string> onProgress)
         {
-            if (IsUpdating)
-                return new UpdateInstallResult { Started = false, Message = "Proses pembaruan sedang berjalan..." };
             if (info == null || !info.HasUpdate)
                 return new UpdateInstallResult { Started = false, Message = "Sudah menggunakan versi terbaru." };
 
@@ -259,7 +267,12 @@ namespace AuraBar
                 };
             }
 
-            IsUpdating = true;
+            lock (_updateLock)
+            {
+                if (IsUpdating)
+                    return new UpdateInstallResult { Started = false, Message = "Proses pembaruan sedang berjalan..." };
+                IsUpdating = true;
+            }
             string updatesDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZarkaShell", "updates");
             string downloadedFile = "";
@@ -360,8 +373,7 @@ namespace AuraBar
                         "Start-Sleep -Milliseconds 350;" +
                         "$src = $env:ZARKASHELL_UPD_SRC; $dst = $env:ZARKASHELL_UPD_DST;" +
                         "if ($src -and $dst -and (Test-Path -LiteralPath $src)) {" +
-                        "  Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction SilentlyContinue;" +
-                        "  Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue;" +
+                        "  try { Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue } catch {}" +
                         "  Start-Process -FilePath $dst" +
                         "}";
                     string b64 = Convert.ToBase64String(Encoding.Unicode.GetBytes(swapScript));
@@ -390,7 +402,7 @@ namespace AuraBar
             }
             finally
             {
-                IsUpdating = false;
+                lock (_updateLock) { IsUpdating = false; }
             }
         }
 

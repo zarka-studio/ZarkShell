@@ -81,6 +81,10 @@ namespace AuraBar
             if (dt < 0.001) dt = 0.001;
             if (dt > 0.05) dt = 0.05;
 
+            if (_target > ScrollableHeight) _target = ScrollableHeight;
+            if (_target < 0) _target = 0;
+            if (_pos > ScrollableHeight) _pos = ScrollableHeight;
+
             double diff = _target - _pos;
             if (Math.Abs(diff) < 0.35)
             {
@@ -114,8 +118,8 @@ namespace AuraBar
             }
 
             double fade = Math.Min(0.14, 26.0 / h);
-            double topK = Math.Min(1.0, VerticalOffset / 26.0);
-            double botK = Math.Min(1.0, (ScrollableHeight - VerticalOffset) / 26.0);
+            double topK = Math.Max(0.0, Math.Min(1.0, VerticalOffset / 26.0));
+            double botK = Math.Max(0.0, Math.Min(1.0, (ScrollableHeight - VerticalOffset) / 26.0));
 
             _stopTop.Color = Color.FromArgb((byte)(255 - 235 * topK), 0, 0, 0);
             _stopTopSolid.Offset = fade;

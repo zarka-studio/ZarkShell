@@ -44,6 +44,7 @@ namespace AuraBar
         public bool AutoCheckUpdates { get; set; }
         public bool AutoInstallUpdates { get; set; }
         public bool AutoSyncWallpaperAccent { get; set; }
+        public string WallpaperFitMode { get; set; }
         public bool EnableLiquidRefraction { get; set; }
         public bool EnableLivePreviews { get; set; }
 
@@ -99,6 +100,7 @@ namespace AuraBar
             AutoCheckUpdates = true;
             AutoInstallUpdates = false;
             AutoSyncWallpaperAccent = true;
+            WallpaperFitMode = "Fill";
             EnableLiquidRefraction = true;
             EnableLivePreviews = true;
 
@@ -162,21 +164,25 @@ namespace AuraBar
                     var cfg = ser.Deserialize<AppConfig>(json);
                     if (cfg != null)
                     {
-                        if (cfg.PinnedApps == null || cfg.PinnedApps.Count == 0) cfg.PinnedApps = GetDefaultPinnedApps();
+                        if (cfg.PinnedApps == null) cfg.PinnedApps = new List<PinnedAppItem>();
+                        cfg.PinnedApps.RemoveAll(p => p == null || string.IsNullOrWhiteSpace(p.Path));
+                        if (cfg.PinnedApps.Count == 0) cfg.PinnedApps = GetDefaultPinnedApps();
                         if (cfg.DesktopShortcuts == null || cfg.DesktopShortcuts.Count == 0) cfg.DesktopShortcuts = GetDefaultDeckShortcuts();
                         bool healedGlyphs = SanitizeDeckShortcuts(cfg.DesktopShortcuts);
                         if (cfg.Todos == null) cfg.Todos = new List<TodoItem>();
+                        cfg.Todos.RemoveAll(t => t == null || string.IsNullOrWhiteSpace(t.Text));
                         if (string.IsNullOrEmpty(cfg.Position)) cfg.Position = "Bottom";
                         if (string.IsNullOrEmpty(cfg.Theme)) cfg.Theme = "DarkGlass";
                         if (string.IsNullOrEmpty(cfg.AccentHex)) { cfg.AccentName = "Auto"; cfg.AccentHex = "#DC4C3E"; }
-                        if (!json.Contains("CornerRadiusPercent")) cfg.CornerRadiusPercent = 100;
+                        cfg.WallpaperFitMode = NormalizeWallpaperFitMode(cfg.WallpaperFitMode);
+                        if (!json.Contains("\"CornerRadiusPercent\"")) cfg.CornerRadiusPercent = 100;
                         if (cfg.CornerRadiusPercent < 0) cfg.CornerRadiusPercent = 0;
                         if (cfg.CornerRadiusPercent > 100) cfg.CornerRadiusPercent = 100;
                         if (cfg.DockSizePercent < 70 || cfg.DockSizePercent > 115) cfg.DockSizePercent = 100;
-                        if (!json.Contains("OpacityPercent")) cfg.OpacityPercent = 44;
+                        if (!json.Contains("\"OpacityPercent\"")) cfg.OpacityPercent = 44;
                         if (cfg.OpacityPercent < 10) cfg.OpacityPercent = 10;
                         if (cfg.OpacityPercent > 95) cfg.OpacityPercent = 95;
-                        if (!json.Contains("HudOpacityPercent")) cfg.HudOpacityPercent = 58;
+                        if (!json.Contains("\"HudOpacityPercent\"")) cfg.HudOpacityPercent = 58;
                         if (cfg.HudOpacityPercent < 5) cfg.HudOpacityPercent = 5;
                         if (cfg.HudOpacityPercent > 95) cfg.HudOpacityPercent = 95;
 
@@ -226,7 +232,19 @@ namespace AuraBar
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log.Error("ConfigManager.Load", ex);
+                try
+                {
+                    if (File.Exists(ConfigPath))
+                    {
+                        string bak = ConfigPath + ".bak_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                        File.Copy(ConfigPath, bak, true);
+                    }
+                }
+                catch { }
+            }
 
             var fresh = new AppConfig();
             fresh.PinnedApps = GetDefaultPinnedApps();
@@ -293,8 +311,21 @@ namespace AuraBar
             return sb.ToString();
         }
 
+        public static string NormalizeWallpaperFitMode(string mode)
+        {
+            if (string.IsNullOrWhiteSpace(mode)) return "Fill";
+            switch (mode.Trim().ToLowerInvariant())
+            {
+                case "fit": return "Fit";
+                case "stretch": return "Stretch";
+                case "center": return "Center";
+                default: return "Fill";
+            }
+        }
+
         public static void Save(AppConfig cfg)
         {
+            if (cfg == null) return;
             try
             {
                 lock (_saveLock)
@@ -304,11 +335,13 @@ namespace AuraBar
                     string json = SerializeAsciiSafeJson(cfg);
                     string tmp = ConfigPath + ".tmp";
                     File.WriteAllText(tmp, json, new System.Text.UTF8Encoding(false));
-                    File.Copy(tmp, ConfigPath, true);
-                    try { File.Delete(tmp); } catch { }
+                    if (File.Exists(ConfigPath))
+                        File.Replace(tmp, ConfigPath, null, true);
+                    else
+                        File.Move(tmp, ConfigPath);
                 }
             }
-            catch { }
+            catch (Exception ex) { Log.Error("ConfigManager.Save", ex); }
         }
 
         public static bool ExportToFile(AppConfig cfg, string destPath)
@@ -334,8 +367,9 @@ namespace AuraBar
             if (low == "downloads" || low == "browser" || low == "terminal" || low == "snip" || low == "settings" || low == "lock")
                 return true;
 
-            // Block UNC network paths (\\attacker\share) and non-HTTP(S) protocol handlers (mshta:, javascript:, etc.)
-            if (t.StartsWith(@"\\") || t.StartsWith("//")) return false;
+            // Block UNC network paths (\\, //, /\, \/) and non-HTTP(S) protocol handlers before touching filesystem
+            if (t.StartsWith(@"\\") || t.StartsWith("//") || t.StartsWith(@"/\") || t.StartsWith(@"\/"))
+                return false;
 
             Uri uri;
             if (Uri.TryCreate(t, UriKind.Absolute, out uri))
@@ -382,6 +416,7 @@ namespace AuraBar
                 targetCfg.AutoCheckUpdates = loaded.AutoCheckUpdates;
                 targetCfg.AutoInstallUpdates = loaded.AutoInstallUpdates;
                 targetCfg.AutoSyncWallpaperAccent = loaded.AutoSyncWallpaperAccent;
+                targetCfg.WallpaperFitMode = NormalizeWallpaperFitMode(loaded.WallpaperFitMode);
                 targetCfg.EnableLiquidRefraction = loaded.EnableLiquidRefraction;
                 targetCfg.EnableLivePreviews = loaded.EnableLivePreviews;
                 targetCfg.ShowPinnedApps = loaded.ShowPinnedApps;
@@ -394,6 +429,9 @@ namespace AuraBar
                 targetCfg.ShowStats = loaded.ShowStats;
                 targetCfg.ShowWeather = loaded.ShowWeather;
                 targetCfg.ShowDesktopWidget = loaded.ShowDesktopWidget;
+                targetCfg.DesktopWidgetLocked = loaded.DesktopWidgetLocked;
+                targetCfg.ShowPomodoro = loaded.ShowPomodoro;
+                targetCfg.ShowNotes = loaded.ShowNotes;
                 targetCfg.ShowHudWeather = loaded.ShowHudWeather;
                 targetCfg.ShowHudMedia = loaded.ShowHudMedia;
                 targetCfg.ShowHudStats = loaded.ShowHudStats;
@@ -408,7 +446,7 @@ namespace AuraBar
                     {
                         if (p == null || string.IsNullOrWhiteSpace(p.Path)) continue;
                         string pp = p.Path.Trim();
-                        if (pp.StartsWith(@"\\") || !Path.IsPathRooted(pp) || !File.Exists(pp)) continue;
+                        if (pp.StartsWith(@"\\") || pp.StartsWith("//") || pp.StartsWith(@"/\") || pp.StartsWith(@"\/") || !Path.IsPathRooted(pp) || !File.Exists(pp)) continue;
                         string args = IsRiskyScriptEngine(pp) ? "" : (p.Args ?? "");
                         safePinned.Add(new PinnedAppItem { Name = string.IsNullOrWhiteSpace(p.Name) ? Path.GetFileNameWithoutExtension(pp) : p.Name, Path = pp, Args = args });
                     }
@@ -424,7 +462,11 @@ namespace AuraBar
                     }
                     if (safeDeck.Count > 0) targetCfg.DesktopShortcuts = safeDeck;
                 }
-                if (loaded.Todos != null) targetCfg.Todos = loaded.Todos;
+                if (loaded.Todos != null)
+                {
+                    loaded.Todos.RemoveAll(t => t == null || string.IsNullOrWhiteSpace(t.Text));
+                    targetCfg.Todos = loaded.Todos;
+                }
                 Save(targetCfg);
                 return true;
             }

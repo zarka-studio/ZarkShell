@@ -273,9 +273,24 @@ namespace AuraBar
 
         public static SolidColorBrush BrushFromHex(string hex)
         {
-            var b = (SolidColorBrush)(new BrushConverter().ConvertFromString(hex));
-            b.Freeze();
-            return b;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(hex))
+                {
+                    var fb = new SolidColorBrush(Color.FromRgb(59, 130, 246));
+                    fb.Freeze();
+                    return fb;
+                }
+                var b = (SolidColorBrush)(new BrushConverter().ConvertFromString(hex.Trim()));
+                b.Freeze();
+                return b;
+            }
+            catch
+            {
+                var fb = new SolidColorBrush(Color.FromRgb(59, 130, 246));
+                fb.Freeze();
+                return fb;
+            }
         }
 
         public static Color ColorFromHex(string hex)
