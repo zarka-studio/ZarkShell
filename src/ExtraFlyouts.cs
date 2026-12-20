@@ -506,16 +506,17 @@ namespace AuraBar
             if (!IsVisible) Show();
             UpdateLayout();
 
-            double sw = SystemParameters.PrimaryScreenWidth;
+            double vLeft = SystemParameters.VirtualScreenLeft;
+            double vWidth = SystemParameters.VirtualScreenWidth;
             double left = anchorCenterX - (ActualWidth / 2.0);
-            if (left < 4) left = 4;
-            if (left + ActualWidth > sw - 4) left = sw - ActualWidth - 4;
+            if (left < vLeft + 4) left = vLeft + 4;
+            if (left + ActualWidth > vLeft + vWidth - 4) left = vLeft + vWidth - ActualWidth - 4;
             Left = left;
 
             if (barAtTop)
-                Top = barWindow.Top + barWindow.ActualHeight - 8;
+                Top = barWindow.Top + Math.Max(28, barWindow.ActualHeight - 25) + 4;
             else
-                Top = Math.Max(4, barWindow.Top + 6 - ActualHeight);
+                Top = Math.Max(SystemParameters.VirtualScreenTop + 4, barWindow.Top + 22 - ActualHeight);
         }
 
         public void HidePreview()
@@ -1084,6 +1085,293 @@ namespace AuraBar
             stack.Children.Add(refreshBtn);
 
             RootBorder.Child = stack;
+        }
+    }
+
+    // 9. 1-Click Permanent System Junk Cleaner Flyout (%TEMP%, Windows Temp, Prefetch, Crash/WER, Cache, Recent, Recycle Bin)
+    public class JunkCleanerFlyout : GlassFlyoutBase
+    {
+        private readonly Action<string> _onToast;
+        private readonly Action _onCleaned;
+        private readonly StackPanel _catListPanel;
+        private readonly TextBlock _summaryTb;
+        private readonly TextBlock _statusTb;
+        private readonly Button _cleanBtn;
+        private readonly Button _rescanBtn;
+        private readonly Dictionary<string, CheckBox> _checks = new Dictionary<string, CheckBox>();
+        private List<JunkCategoryInfo> _categories = new List<JunkCategoryInfo>();
+        private bool _busy;
+
+        public JunkCleanerFlyout(AuraTheme theme, Action<string> onToast = null, Action onCleaned = null)
+            : base(theme, 368, 505)
+        {
+            _onToast = onToast;
+            _onCleaned = onCleaned;
+
+            var root = new StackPanel();
+
+            // Header
+            var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var closeBtn = UiHelpers.CreateIconButton(theme, "\uE711", 11, "Tutup (Esc)", () => { if (!_busy) Close(); });
+            DockPanel.SetDock(closeBtn, Dock.Right);
+            hdr.Children.Add(closeBtn);
+
+            var badgeGlyph = UiHelpers.CreateGlyph("\uE74D", 15, theme.Accent);
+            badgeGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+            badgeGlyph.VerticalAlignment = VerticalAlignment.Center;
+            var badge = new Border
+            {
+                Width = 34,
+                Height = 34,
+                CornerRadius = new CornerRadius(11),
+                Background = theme.AccentSoft,
+                BorderBrush = theme.Accent,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new Grid { Children = { badgeGlyph } }
+            };
+            DockPanel.SetDock(badge, Dock.Left);
+            hdr.Children.Add(badge);
+
+            var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            titleStack.Children.Add(UiHelpers.CreateText("Pembersih Sampah Permanen", 13.5, theme.TextPrimary, FontWeights.Bold));
+            var hdrSub = UiHelpers.CreateText("Hapus %TEMP%, temp & prefetch tanpa Recycle Bin", 10.2, theme.TextSecondary);
+            hdrSub.TextTrimming = TextTrimming.CharacterEllipsis;
+            hdrSub.MaxWidth = 262;
+            titleStack.Children.Add(hdrSub);
+            hdr.Children.Add(titleStack);
+            root.Children.Add(hdr);
+
+            // Live Scan Summary Banner
+            _summaryTb = UiHelpers.CreateText("Memindai folder sampah Windows...", 12, theme.Accent, FontWeights.SemiBold);
+            _statusTb = UiHelpers.CreateText("File yang dihapus hilang permanen (tidak masuk Recycle Bin).", 10.3, theme.TextSecondary);
+            _statusTb.TextWrapping = TextWrapping.Wrap;
+            _statusTb.Margin = new Thickness(0, 2, 0, 0);
+            var bannerStack = new StackPanel();
+            bannerStack.Children.Add(_summaryTb);
+            bannerStack.Children.Add(_statusTb);
+            root.Children.Add(new Border
+            {
+                Background = theme.PillBg,
+                BorderBrush = theme.BorderStroke,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(11, 8, 11, 8),
+                Margin = new Thickness(0, 0, 0, 10),
+                Child = bannerStack
+            });
+
+            _catListPanel = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
+            var scroller = new SmoothScrollViewer
+            {
+                MaxHeight = 258,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = _catListPanel
+            };
+            root.Children.Add(scroller);
+
+            // Footer buttons
+            var btnGrid = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _cleanBtn = CreateActionButton("Hapus Permanen Sekarang", RunCleanAsync, true);
+            _cleanBtn.FontWeight = FontWeights.SemiBold;
+            _cleanBtn.Padding = new Thickness(12, 8, 12, 8);
+            _cleanBtn.IsEnabled = false;
+
+            _rescanBtn = CreateActionButton("Pindai Ulang", StartScanAsync, false);
+            _rescanBtn.Padding = new Thickness(11, 8, 11, 8);
+
+            Grid.SetColumn(_cleanBtn, 0);
+            Grid.SetColumn(_rescanBtn, 2);
+            btnGrid.Children.Add(_cleanBtn);
+            btnGrid.Children.Add(_rescanBtn);
+            root.Children.Add(btnGrid);
+
+            RootBorder.Child = root;
+
+            // Pre-render placeholders immediately so window height is stable from frame 1 (zero position jump)
+            _categories = JunkCleaner.GetCategories();
+            RenderCategories(true);
+            Loaded += (s, e) => StartScanAsync();
+        }
+
+        private async void StartScanAsync()
+        {
+            if (_busy) return;
+            _busy = true;
+            _cleanBtn.IsEnabled = false;
+            _rescanBtn.IsEnabled = false;
+            _summaryTb.Text = "Memindai folder sampah...";
+            _summaryTb.Foreground = Theme.Accent;
+
+            try
+            {
+                _categories = await JunkCleaner.ScanAllAsync();
+                RenderCategories(false);
+            }
+            catch (Exception ex)
+            {
+                _summaryTb.Text = "Gagal memindai: " + ex.Message;
+            }
+            finally
+            {
+                _busy = false;
+                _cleanBtn.IsEnabled = true;
+                _rescanBtn.IsEnabled = true;
+            }
+        }
+
+        private void RenderCategories(bool scanningPlaceholder)
+        {
+            var prevChecked = new Dictionary<string, bool>();
+            foreach (var kv in _checks)
+                prevChecked[kv.Key] = kv.Value.IsChecked == true;
+            _checks.Clear();
+            _catListPanel.Children.Clear();
+
+            foreach (var cat in _categories)
+            {
+                bool isChecked = prevChecked.ContainsKey(cat.Id) ? prevChecked[cat.Id] : cat.DefaultEnabled;
+
+                var row = new DockPanel();
+                string sizeStr = scanningPlaceholder
+                    ? "..."
+                    : (cat.NeedsElevationToScan
+                        ? "Admin (UAC)"
+                        : (cat.ScannedFiles > 0 ? JunkCleaner.FormatSize(cat.ScannedBytes) : "Bersih"));
+                var sizeTb = UiHelpers.CreateText(sizeStr, 11,
+                    (!scanningPlaceholder && cat.NeedsElevationToScan) ? Theme.Accent
+                    : (!scanningPlaceholder && cat.ScannedBytes > 50 * 1024 * 1024 ? AuraTheme.BrushFromHex("#FBBF24") : Theme.TextSecondary),
+                    FontWeights.SemiBold);
+                sizeTb.VerticalAlignment = VerticalAlignment.Center;
+                sizeTb.Margin = new Thickness(8, 0, 0, 0);
+                DockPanel.SetDock(sizeTb, Dock.Right);
+                row.Children.Add(sizeTb);
+
+                var cb = new CheckBox
+                {
+                    IsChecked = isChecked,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 8, 0)
+                };
+                cb.Checked += (s, e) => UpdateSelectedSummary();
+                cb.Unchecked += (s, e) => UpdateSelectedSummary();
+                _checks[cat.Id] = cb;
+                DockPanel.SetDock(cb, Dock.Left);
+                row.Children.Add(cb);
+
+                var txtStack = new StackPanel();
+                txtStack.Children.Add(UiHelpers.CreateText(cat.Name, 11.8, Theme.TextPrimary, FontWeights.SemiBold));
+                string sub = (scanningPlaceholder || cat.NeedsElevationToScan)
+                    ? cat.Description
+                    : (cat.ScannedFiles > 0 ? (cat.ScannedFiles + " item · " + cat.Description) : cat.Description);
+                var subTb = UiHelpers.CreateText(sub, 9.8, Theme.TextSecondary);
+                subTb.TextTrimming = TextTrimming.CharacterEllipsis;
+                txtStack.Children.Add(subTb);
+                row.Children.Add(txtStack);
+
+                var card = new Border
+                {
+                    Background = Theme.PillBg,
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(9, 7, 10, 7),
+                    Margin = new Thickness(0, 0, 0, 5),
+                    Cursor = Cursors.Hand,
+                    Child = row
+                };
+                card.MouseLeftButtonUp += (s, e) =>
+                {
+                    if (e.OriginalSource is CheckBox) return;
+                    cb.IsChecked = !(cb.IsChecked == true);
+                };
+                _catListPanel.Children.Add(card);
+            }
+
+            if (!scanningPlaceholder) UpdateSelectedSummary();
+        }
+
+        private void UpdateSelectedSummary()
+        {
+            long bytes = 0;
+            int files = 0;
+            int adminCount = 0;
+            foreach (var cat in _categories)
+            {
+                CheckBox cb;
+                if (_checks.TryGetValue(cat.Id, out cb) && cb.IsChecked == true)
+                {
+                    bytes += cat.ScannedBytes;
+                    files += cat.ScannedFiles;
+                    if (cat.NeedsElevationToScan) adminCount++;
+                }
+            }
+            string adminNote = adminCount > 0 ? (" + " + adminCount + " folder Admin") : "";
+            _summaryTb.Text = "Siap dihapus permanen: " + JunkCleaner.FormatSize(bytes) + " (" + files + " file" + adminNote + ")";
+        }
+
+        private async void RunCleanAsync()
+        {
+            if (_busy) return;
+            var ids = new List<string>();
+            foreach (var kv in _checks)
+            {
+                if (kv.Value.IsChecked == true) ids.Add(kv.Key);
+            }
+            if (ids.Count == 0)
+            {
+                _statusTb.Text = "Pilih minimal satu kategori sampah terlebih dahulu.";
+                return;
+            }
+
+            _busy = true;
+            SuspendAutoClose = true;
+            _cleanBtn.IsEnabled = false;
+            _rescanBtn.IsEnabled = false;
+            _cleanBtn.Content = "Menghapus permanen...";
+            _summaryTb.Text = "Menghapus file sampah langsung (tanpa Recycle Bin)...";
+            _summaryTb.Foreground = Theme.Accent;
+
+            try
+            {
+                var res = await JunkCleaner.CleanCategoriesAsync(ids, true);
+                string freed = JunkCleaner.FormatSize(res.DeletedBytes);
+                _summaryTb.Foreground = AuraTheme.BrushFromHex("#34D399");
+                _summaryTb.Text = "✓ " + freed + " dihapus permanen (" + res.DeletedFiles + " file, " + res.DeletedDirs + " folder)";
+                string note = res.SkippedInUse > 0
+                    ? (res.SkippedInUse + " file sedang dipakai sistem/aplikasi dilewati dengan aman.")
+                    : "Semua sampah terpilih berhasil dibersihkan permanen.";
+                if (res.ElevationCancelled)
+                    note += " (Izin Admin/UAC dibatalkan — folder Prefetch/sistem dilewati)";
+                _statusTb.Text = note;
+
+                if (_onToast != null)
+                    _onToast("🗑 " + freed + " sampah dihapus permanen (" + res.DeletedFiles + " file)");
+                if (_onCleaned != null)
+                    _onCleaned();
+
+                _categories = await JunkCleaner.ScanAllAsync();
+                RenderCategories(false);
+                _summaryTb.Foreground = AuraTheme.BrushFromHex("#34D399");
+                _summaryTb.Text = "✓ Selesai! " + freed + " dihapus permanen (" + res.DeletedFiles + " file)";
+            }
+            catch (Exception ex)
+            {
+                _summaryTb.Foreground = AuraTheme.BrushFromHex("#F87171");
+                _summaryTb.Text = "Gagal membersihkan: " + ex.Message;
+            }
+            finally
+            {
+                _cleanBtn.Content = "Hapus Permanen Sekarang";
+                _cleanBtn.IsEnabled = true;
+                _rescanBtn.IsEnabled = true;
+                _busy = false;
+                SuspendAutoClose = false;
+                try { Activate(); } catch { }
+            }
         }
     }
 }

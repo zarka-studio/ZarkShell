@@ -276,13 +276,14 @@ namespace AuraBar
 
                 double cx = pt.X / dpiX;
                 double left = cx - Width / 2.0;
-                double sw = SystemParameters.PrimaryScreenWidth;
-                if (left < 8) left = 8;
-                if (left + Width > sw - 8) left = sw - Width - 8;
+                double vLeft = SystemParameters.VirtualScreenLeft;
+                double sw = SystemParameters.VirtualScreenWidth;
+                if (left < vLeft + 8) left = vLeft + 8;
+                if (left + Width > vLeft + sw - 8) left = vLeft + sw - Width - 8;
 
                 Left = left;
-                double dockContentTop = isTop ? (ownerDock.Top + ownerDock.ActualHeight - 10) : (ownerDock.Top + 20);
-                double top = isTop ? (dockContentTop + 4) : (dockContentTop - Height - 6);
+                double dockContentEdge = isTop ? (ownerDock.Top + Math.Max(28, ownerDock.ActualHeight - 25)) : (ownerDock.Top + 26);
+                double top = isTop ? (dockContentEdge + 6) : (dockContentEdge - Height - 6);
                 if (top < 4) top = 4;
                 Top = top;
             }
@@ -392,6 +393,7 @@ namespace AuraBar
 
         protected override void OnClosed(EventArgs e)
         {
+            if (_hideDelay != null) _hideDelay.Stop();
             ReleaseAllThumbnails();
             base.OnClosed(e);
         }

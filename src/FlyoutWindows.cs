@@ -70,25 +70,47 @@ namespace AuraBar
             };
         }
 
+        protected double EstimateFlyoutHeight()
+        {
+            try
+            {
+                RootBorder.Measure(new Size(Width, MaxHeight));
+                double h = RootBorder.DesiredSize.Height;
+                if (h > 10 && !double.IsInfinity(h) && !double.IsNaN(h))
+                    return Math.Min(MaxHeight, h);
+            }
+            catch { }
+            return Math.Min(MaxHeight, 380);
+        }
+
         public void ShowNearAnchor(Window barWindow, double anchorCenterX, bool barAtTop)
         {
-            double screenW = SystemParameters.PrimaryScreenWidth;
+            double vLeft = SystemParameters.VirtualScreenLeft;
+            double vWidth = SystemParameters.VirtualScreenWidth;
+            double vTop = SystemParameters.VirtualScreenTop;
+            double vHeight = SystemParameters.VirtualScreenHeight;
             double left = anchorCenterX - (Width / 2.0);
-            if (left < 4) left = 4;
-            if (left + Width > screenW - 4) left = screenW - Width - 4;
+            if (left < vLeft + 4) left = vLeft + 4;
+            if (left + Width > vLeft + vWidth - 4) left = vLeft + vWidth - Width - 4;
             Left = left;
 
             if (barAtTop)
             {
-                Top = barWindow.Top + barWindow.ActualHeight - 4;
+                double dockBottom = barWindow.Top + Math.Max(28, barWindow.ActualHeight - 25);
+                Top = dockBottom + 6;
             }
             else
             {
-                Top = Math.Max(4, barWindow.Top - 360);
-                ContentRendered += (s, e) =>
+                double estH = EstimateFlyoutHeight();
+                double initTop = barWindow.Top + 20 - estH;
+                if (initTop < vTop + 4) initTop = vTop + 4;
+                Top = initTop;
+                SizeChanged += (s, e) =>
                 {
-                    double targetTop = barWindow.Top + 10 - ActualHeight;
-                    if (targetTop < 4) targetTop = 4;
+                    if (!IsLoaded) return;
+                    double targetTop = barWindow.Top + 20 - ActualHeight;
+                    if (targetTop < vTop + 4) targetTop = vTop + 4;
+                    if (targetTop + ActualHeight > vTop + vHeight - 4) targetTop = Math.Max(vTop + 4, vTop + vHeight - ActualHeight - 4);
                     Top = targetTop;
                 };
             }
@@ -109,16 +131,21 @@ namespace AuraBar
 
         public void ShowNearPoint(double left, double top)
         {
-            double sw = SystemParameters.PrimaryScreenWidth;
-            double sh = SystemParameters.PrimaryScreenHeight;
-            if (left < 6) left = 6;
-            if (left + Width > sw - 6) left = sw - Width - 6;
-            if (top < 6) top = 6;
+            double vLeft = SystemParameters.VirtualScreenLeft;
+            double vTop = SystemParameters.VirtualScreenTop;
+            double sw = SystemParameters.VirtualScreenWidth;
+            double sh = SystemParameters.VirtualScreenHeight;
+            double estH = EstimateFlyoutHeight();
+            if (left < vLeft + 6) left = vLeft + 6;
+            if (left + Width > vLeft + sw - 6) left = vLeft + sw - Width - 6;
+            if (top + estH > vTop + sh - 6) top = vTop + sh - estH - 6;
+            if (top < vTop + 6) top = vTop + 6;
             Left = left;
             Top = top;
-            ContentRendered += (s, e) =>
+            SizeChanged += (s, e) =>
             {
-                if (Top + ActualHeight > sh - 6) Top = Math.Max(6, sh - ActualHeight - 6);
+                if (!IsLoaded) return;
+                if (Top + ActualHeight > vTop + sh - 6) Top = Math.Max(vTop + 6, vTop + sh - ActualHeight - 6);
             };
 
             var slide = new TranslateTransform(10, 0);
@@ -249,12 +276,14 @@ namespace AuraBar
             }));
 
             // Switches (LumaBar Quick Toggles!)
-            stack.Children.Add(CreateSwitchRow("\uE701", "Wi-Fi (" + (string.IsNullOrEmpty(monitor.WifiName) ? "Settings" : monitor.WifiName) + ")", monitor.IsOnline, v =>
+            stack.Children.Add(CreateActionButton("📶 Pengaturan Wi-Fi (" + (string.IsNullOrEmpty(monitor.WifiName) ? "Settings" : monitor.WifiName) + ")", () =>
             {
+                Close();
                 try { Process.Start(new ProcessStartInfo("ms-settings:network-wifi") { UseShellExecute = true }); } catch { }
             }));
-            stack.Children.Add(CreateSwitchRow("\uE702", "Bluetooth & Perangkat", true, v =>
+            stack.Children.Add(CreateActionButton("🔵 Pengaturan Bluetooth & Perangkat", () =>
             {
+                Close();
                 try { Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true }); } catch { }
             }));
             stack.Children.Add(CreateSwitchRow("\uE720", "Bisukan Mikrofon (Mic Mute)", AudioController.IsMicMuted(), v =>
@@ -485,7 +514,7 @@ namespace AuraBar
                 string dateKey = dt.ToString("yyyy-MM-dd");
                 bool isToday = (dt == DateTime.Today);
                 bool isSelected = (dt == _selectedDate);
-                bool hasTasks = _cfg.Todos.Any(t => t.DateKey == dateKey && !t.Done);
+                bool hasTasks = _cfg.Todos != null && _cfg.Todos.Any(t => t != null && t.DateKey == dateKey && !t.Done);
 
                 var cellStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 var numTb = UiHelpers.CreateText(day.ToString(), 12,
@@ -557,7 +586,7 @@ namespace AuraBar
             _agendaHeader.Text = (_selectedDate == DateTime.Today ? "Hari Ini · " : "") + _selectedDate.ToString("ddd, dd MMM", idCulture);
             _agendaPanel.Children.Clear();
 
-            var items = _cfg.Todos.Where(t => string.IsNullOrEmpty(t.DateKey) || t.DateKey == key).ToList();
+            var items = (_cfg.Todos ?? new List<TodoItem>()).Where(t => t != null && (string.IsNullOrEmpty(t.DateKey) || t.DateKey == key)).ToList();
             if (items.Count == 0)
             {
                 _agendaPanel.Children.Add(UiHelpers.CreateText("Tidak ada jadwal/tugas di tanggal ini.", 11.5, Theme.TextSecondary));
@@ -618,7 +647,7 @@ namespace AuraBar
             "explorer", "svchost", "dwm", "csrss", "wininit", "lsass", "services", "smss", "winlogon", "sihost", "ctfmon", "taskhostw", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost"
         };
 
-        public SystemStatsFlyout(AuraTheme theme, SystemMonitor monitor, AppConfig cfg = null) : base(theme, 315, 460)
+        public SystemStatsFlyout(AuraTheme theme, SystemMonitor monitor, AppConfig cfg = null, Action onOpenJunkCleaner = null) : base(theme, 344, 520)
         {
             var stack = new StackPanel();
 
@@ -667,9 +696,7 @@ namespace AuraBar
 
             var footer = new Grid { Margin = new Thickness(0, 10, 0, 0) };
             footer.ColumnDefinitions.Add(new ColumnDefinition());
-            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
-            footer.ColumnDefinitions.Add(new ColumnDefinition());
-            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             footer.ColumnDefinitions.Add(new ColumnDefinition());
 
             Button optBtn = null;
@@ -687,19 +714,27 @@ namespace AuraBar
                     }));
                 });
             });
-            var refreshBtn = CreateActionButton("Refresh", () => PopulateTopProcs(listPanel));
-            var tmBtn = CreateActionButton("Task Mgr", () =>
+            var tmBtn = CreateActionButton("Task Manager", () =>
             {
                 try { Process.Start("taskmgr.exe"); } catch { }
                 Close();
             }, true);
             Grid.SetColumn(optBtn, 0);
-            Grid.SetColumn(refreshBtn, 2);
-            Grid.SetColumn(tmBtn, 4);
+            Grid.SetColumn(tmBtn, 2);
             footer.Children.Add(optBtn);
-            footer.Children.Add(refreshBtn);
             footer.Children.Add(tmBtn);
             stack.Children.Add(footer);
+
+            if (onOpenJunkCleaner != null)
+            {
+                var junkBtn = CreateActionButton("Bersihkan Sampah (%TEMP%, Prefetch...)", () =>
+                {
+                    Close();
+                    onOpenJunkCleaner();
+                });
+                junkBtn.Margin = new Thickness(0, 7, 0, 0);
+                stack.Children.Add(junkBtn);
+            }
 
             RootBorder.Child = stack;
         }
@@ -731,11 +766,16 @@ namespace AuraBar
                         {
                             foreach (var pr in Process.GetProcessesByName(procNameCopy))
                             {
-                                try { pr.CloseMainWindow(); } catch { }
+                                using (pr)
+                                {
+                                    try { pr.CloseMainWindow(); } catch { }
+                                }
                             }
                         }
                         catch { }
-                        PopulateTopProcs(panel);
+                        var refTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+                        refTimer.Tick += (ts, te) => { refTimer.Stop(); PopulateTopProcs(panel); };
+                        refTimer.Start();
                     };
                     DockPanel.SetDock(closeBtn, Dock.Right);
                     row.Children.Add(closeBtn);
@@ -778,7 +818,7 @@ namespace AuraBar
                 CornerRadius = new CornerRadius(3),
                 Background = fill,
                 HorizontalAlignment = HorizontalAlignment.Left,
-                Width = (clamped / 100.0) * 282.0
+                Width = (clamped / 100.0) * 314.0
             };
             sp.Children.Add(track);
             return sp;
@@ -797,6 +837,7 @@ namespace AuraBar
         private readonly Action _onUpdateStatusChanged;
         private readonly List<Tuple<string, Border>> _swatches = new List<Tuple<string, Border>>();
         private readonly Dictionary<string, Button> _themeButtons = new Dictionary<string, Button>();
+        private readonly Dictionary<string, Button> _fitButtons = new Dictionary<string, Button>();
         private readonly List<Tuple<string, Border>> _studioCards = new List<Tuple<string, Border>>();
         private readonly List<TextBlock> _sectionHeaders = new List<TextBlock>();
         private Button _topBtn, _botBtn;
@@ -832,6 +873,7 @@ namespace AuraBar
             _builtIsDark = theme.IsDark;
             _swatches.Clear();
             _themeButtons.Clear();
+            _fitButtons.Clear();
             _studioCards.Clear();
             _sectionHeaders.Clear();
 
@@ -879,14 +921,21 @@ namespace AuraBar
                     };
                     if (dlg.ShowDialog() == true)
                     {
-                        WallpaperStudio.ApplyWallpaperEverywhere(dlg.FileName);
+                        WallpaperStudio.ApplyWallpaperEverywhere(dlg.FileName, cfg.WallpaperFitMode);
                         LiquidGlassRenderer.ReleaseWallpaperCache();
-                        var surf = LiquidGlassRenderer.AnalyzeRegion(0, 0, 1280, 720, 1.0, 1.0);
+                        double dpiX = 1.0, dpiY = 1.0;
+                        var pSrc = PresentationSource.FromVisual(this);
+                        if (pSrc != null && pSrc.CompositionTarget != null)
+                        {
+                            dpiX = pSrc.CompositionTarget.TransformToDevice.M11;
+                            dpiY = pSrc.CompositionTarget.TransformToDevice.M22;
+                        }
+                        var surf = LiquidGlassRenderer.AnalyzeRegion(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight, dpiX, dpiY);
                         cfg.Theme = surf.IsLightRegion ? "LightGlass" : "DarkGlass";
                         cfg.HudOpacityPercent = surf.IsLightRegion ? 28 : 24;
                         cfg.AutoSyncWallpaperAccent = true;
                         cfg.AutoDayNightTheme = false;
-                        var wc = LiquidGlassRenderer.ExtractWallpaperAccent();
+                        var wc = LiquidGlassRenderer.ExtractWallpaperAccent(dpiX, dpiY);
                         cfg.AccentName = "Auto";
                         cfg.AccentHex = string.Format("#{0:X2}{1:X2}{2:X2}", wc.R, wc.G, wc.B);
                         ConfigManager.Save(cfg);
@@ -903,6 +952,35 @@ namespace AuraBar
             customWallBtn.ToolTip = "Pasang foto sendiri — otomatis menyesuaikan kartu HUD jadi bening agar gambarnya terlihat jelas!";
             customWallBtn.Margin = new Thickness(0, 0, 0, 8);
             stack.Children.Add(customWallBtn);
+
+            stack.Children.Add(FieldLabel("Penyesuaian Layar Wallpaper"));
+
+            var fitRow = new Grid { Margin = new Thickness(0, 2, 0, 8) };
+            string[] fitKeys = new string[] { "Fill", "Fit", "Stretch", "Center" };
+            string[] fitLabels = new string[] { "Penuh", "Pas Utuh", "Rentang", "Tengah" };
+            for (int fi = 0; fi < fitKeys.Length; fi++)
+            {
+                if (fi > 0) fitRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+                fitRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                string fitKey = fitKeys[fi];
+                string fitText = fitLabels[fi];
+                var fitBtn = CreateActionButton(fitText, () =>
+                {
+                    cfg.WallpaperFitMode = ConfigManager.NormalizeWallpaperFitMode(fitKey);
+                    ConfigManager.Save(cfg);
+                    string curWall = NativeMethods.GetWallpaperPath();
+                    if (!string.IsNullOrEmpty(curWall) && System.IO.File.Exists(curWall))
+                        WallpaperStudio.ApplyWallpaperEverywhere(curWall, cfg.WallpaperFitMode);
+                    LiquidGlassRenderer.ReleaseWallpaperCache();
+                    onApplySettings();
+                    RefreshSelection();
+                }, false);
+                fitBtn.ToolTip = "Mode tampilan wallpaper: " + fitText + " (" + fitKey + ")";
+                Grid.SetColumn(fitBtn, fi * 2);
+                fitRow.Children.Add(fitBtn);
+                _fitButtons[fitKey] = fitBtn;
+            }
+            stack.Children.Add(fitRow);
 
             stack.Children.Add(CreateSwitchRow("\uE706", "Auto Tema Siang / Malam (06:00 & 18:00)", cfg.AutoDayNightTheme, v =>
             {
@@ -994,7 +1072,14 @@ namespace AuraBar
                 cfg.AutoSyncWallpaperAccent = v;
                 if (v)
                 {
-                    var c = LiquidGlassRenderer.ExtractWallpaperAccent();
+                    double dpiX = 1.0, dpiY = 1.0;
+                    var pSrc = PresentationSource.FromVisual(this);
+                    if (pSrc != null && pSrc.CompositionTarget != null)
+                    {
+                        dpiX = pSrc.CompositionTarget.TransformToDevice.M11;
+                        dpiY = pSrc.CompositionTarget.TransformToDevice.M22;
+                    }
+                    var c = LiquidGlassRenderer.ExtractWallpaperAccent(dpiX, dpiY);
                     cfg.AccentName = "Auto";
                     cfg.AccentHex = string.Format("#{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B);
                 }
@@ -1226,21 +1311,30 @@ namespace AuraBar
                 var cur = AppUpdater.LatestResult;
                 if (cur != null && cur.HasUpdate)
                 {
+                    SuspendAutoClose = true;
                     updBtn.Content = "Mengunduh...";
-                    var res = await AppUpdater.DownloadAndInstallUpdateAsync(cur, msg =>
+                    try
                     {
-                        Dispatcher.BeginInvoke(new Action(() => { updStatusTb.Text = msg; }));
-                    });
-                    if (res.Started)
-                    {
-                        updStatusTb.Text = "✓ " + res.Message;
-                        Close();
-                        if (_onExitForUpdate != null) _onExitForUpdate();
-                        return;
+                        var res = await AppUpdater.DownloadAndInstallUpdateAsync(cur, msg =>
+                        {
+                            Dispatcher.BeginInvoke(new Action(() => { updStatusTb.Text = msg; }));
+                        });
+                        if (res.Started)
+                        {
+                            updStatusTb.Text = "✓ " + res.Message;
+                            SuspendAutoClose = false;
+                            Close();
+                            if (_onExitForUpdate != null) _onExitForUpdate();
+                            return;
+                        }
+                        updStatusTb.Text = res.Message;
+                        updBtn.Content = "Coba Update Lagi";
+                        updBtn.IsEnabled = true;
                     }
-                    updStatusTb.Text = res.Message;
-                    updBtn.Content = "Coba Update Lagi";
-                    updBtn.IsEnabled = true;
+                    finally
+                    {
+                        SuspendAutoClose = false;
+                    }
                     return;
                 }
 
@@ -1432,6 +1526,13 @@ namespace AuraBar
                 kv.Value.Background = active ? Theme.Accent : Theme.PillBg;
                 kv.Value.Foreground = active ? Brushes.White : Theme.TextPrimary;
             }
+            string activeFit = ConfigManager.NormalizeWallpaperFitMode(_cfg.WallpaperFitMode);
+            foreach (var kv in _fitButtons)
+            {
+                bool active = string.Equals(kv.Key, activeFit, StringComparison.OrdinalIgnoreCase);
+                kv.Value.Background = active ? Theme.Accent : Theme.PillBg;
+                kv.Value.Foreground = active ? Brushes.White : Theme.TextPrimary;
+            }
             if (_topBtn != null) { _topBtn.Background = (_cfg.Position == "Top") ? Theme.Accent : Theme.PillBg; _topBtn.Foreground = (_cfg.Position == "Top") ? Brushes.White : Theme.TextPrimary; }
             if (_botBtn != null) { _botBtn.Background = (_cfg.Position == "Bottom") ? Theme.Accent : Theme.PillBg; _botBtn.Foreground = (_cfg.Position == "Bottom") ? Brushes.White : Theme.TextPrimary; }
 
@@ -1539,7 +1640,7 @@ namespace AuraBar
                 {
                     e.Handled = true;
                     string path = WallpaperStudio.EnsurePresetWallpaperFile(preset.Id);
-                    WallpaperStudio.ApplyWallpaperEverywhere(path);
+                    WallpaperStudio.ApplyWallpaperEverywhere(path, _cfg.WallpaperFitMode);
                     _cfg.Theme = preset.BarTheme;
                     _cfg.AccentName = preset.Name;
                     _cfg.AccentHex = preset.AccentHex;
@@ -1631,6 +1732,9 @@ namespace AuraBar
 
             // Header with accent icon badge
             var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var updBadgeGlyph = UiHelpers.CreateGlyph("\uE896", 16, Brushes.White);
+            updBadgeGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+            updBadgeGlyph.VerticalAlignment = VerticalAlignment.Center;
             var iconBadge = new Border
             {
                 Width = 36,
@@ -1639,7 +1743,7 @@ namespace AuraBar
                 Background = theme.Accent,
                 Margin = new Thickness(0, 0, 11, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = UiHelpers.CreateGlyph("\uE896", 16, Brushes.White)
+                Child = new Grid { Children = { updBadgeGlyph } }
             };
             DockPanel.SetDock(iconBadge, Dock.Left);
             hdr.Children.Add(iconBadge);

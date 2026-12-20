@@ -1,8 +1,12 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 [assembly: AssemblyTitle("ZarkaShell")]
@@ -10,13 +14,14 @@ using System.Windows.Threading;
 [assembly: AssemblyCompany("Zarka Studio")]
 [assembly: AssemblyProduct("ZarkaShell")]
 [assembly: AssemblyCopyright("Copyright © Zarka Studio")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace AuraBar
 {
     public static class Log
     {
+        private static readonly object _logLock = new object();
         private static readonly string LogPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZarkaShell", "error.log");
 
@@ -24,11 +29,14 @@ namespace AuraBar
         {
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
-                // keep log small
-                var fi = new FileInfo(LogPath);
-                if (fi.Exists && fi.Length > 256 * 1024) File.Delete(LogPath);
-                File.AppendAllText(LogPath, string.Format("[{0:yyyy-MM-dd HH:mm:ss}] {1}: {2}\r\n", DateTime.Now, where, ex));
+                lock (_logLock)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
+                    // keep log small
+                    var fi = new FileInfo(LogPath);
+                    if (fi.Exists && fi.Length > 256 * 1024) File.Delete(LogPath);
+                    File.AppendAllText(LogPath, string.Format("[{0:yyyy-MM-dd HH:mm:ss}] {1}: {2}\r\n", DateTime.Now, where, ex));
+                }
             }
             catch { }
         }
@@ -40,8 +48,13 @@ namespace AuraBar
         private static MainBarWindow _mainWin;
 
         [STAThread]
-        public static void Main()
+        public static void Main(string[] args)
         {
+            if (args != null && args.Length > 0 && string.Equals(args[0], "--clean-admin", StringComparison.OrdinalIgnoreCase))
+            {
+                Environment.ExitCode = JunkCleaner.RunElevatedCli(args);
+                return;
+            }
             bool createdNew;
             _mutex = new Mutex(false, "Local\\ZarkaShell_SingleInstance_Mutex", out createdNew);
             bool acquired = false;
@@ -72,9 +85,45 @@ namespace AuraBar
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
             // A bug in one click handler / timer must not kill the whole bar.
+            int renderFaultCount = 0;
+            DateTime lastRenderFaultUtc = DateTime.MinValue;
             app.DispatcherUnhandledException += (s, e) =>
             {
                 Log.Error("DispatcherUnhandledException", e.Exception);
+                bool isRenderFault = IsRenderChannelException(e.Exception);
+                if (isRenderFault)
+                {
+                    if ((DateTime.UtcNow - lastRenderFaultUtc).TotalSeconds > 15) renderFaultCount = 0;
+                    lastRenderFaultUtc = DateTime.UtcNow;
+                    renderFaultCount++;
+
+                    try
+                    {
+                        if (RenderOptions.ProcessRenderMode != RenderMode.SoftwareOnly)
+                            RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+                        LiquidGlassRenderer.ReleaseWallpaperCache();
+                        if (_mainWin != null) _mainWin.Dispatcher.BeginInvoke(new Action(() => _mainWin.RecoverFromRenderFault()));
+                    }
+                    catch { }
+
+                    // If software fallback still repeats rapidly, restart cleanly instead of leaving frozen UI
+                    if (renderFaultCount >= 4)
+                    {
+                        e.Handled = true;
+                        try
+                        {
+                            string exe = Assembly.GetExecutingAssembly().Location;
+                            if (_mainWin != null) _mainWin.CleanupAndRestore();
+                            if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+                            {
+                                using (var p = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true })) { }
+                            }
+                            app.Shutdown();
+                        }
+                        catch { }
+                        return;
+                    }
+                }
                 e.Handled = true;
             };
 
@@ -89,6 +138,22 @@ namespace AuraBar
 
             _mainWin = new MainBarWindow();
             app.Run(_mainWin);
+        }
+
+        private static bool IsRenderChannelException(Exception ex)
+        {
+            while (ex != null)
+            {
+                string msg = ex.Message ?? "";
+                string stk = ex.StackTrace ?? "";
+                if (ex is OutOfMemoryException && (stk.IndexOf("DUCE", StringComparison.OrdinalIgnoreCase) >= 0 || stk.IndexOf("SyncFlush", StringComparison.OrdinalIgnoreCase) >= 0 || msg.IndexOf("DUCE", StringComparison.OrdinalIgnoreCase) >= 0))
+                    return true;
+                var comEx = ex as COMException;
+                if (comEx != null && ((uint)comEx.ErrorCode == 0x88980406 || (uint)comEx.ErrorCode == 0x8007000E))
+                    return true;
+                ex = ex.InnerException;
+            }
+            return false;
         }
     }
 }

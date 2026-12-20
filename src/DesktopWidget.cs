@@ -39,6 +39,7 @@ namespace AuraBar
         private readonly Func<bool> _isTimerRunning;
         private readonly Action _onToggleTimer;
         private readonly Action<string> _onPinnedChanged;
+        private readonly Action<string> _onJunkCleaned;
 
         private WallpaperSurfaceInfo _surface = new WallpaperSurfaceInfo { IsLightRegion = false };
         private int _activePage = 0; // 0 = Home, 1 = Planner, 2 = System
@@ -120,6 +121,7 @@ namespace AuraBar
                 Keyboard.Focus(tb);
             }
             catch { }
+            finally { _mediaRefreshing = false; }
         }
 
         private static SolidColorBrush FrozenBrush(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
@@ -134,6 +136,7 @@ namespace AuraBar
         public void SetOwnerBarHwnd(IntPtr hwnd) { _ownerBarHwnd = hwnd; }
 
         private Border _hitRoot;
+        private Border _peekPill;
         private Grid _pageHost;
         private StackPanel _dotsPanel;
         private Grid _deckRailGrid;
@@ -177,6 +180,8 @@ namespace AuraBar
         private DateTimeOffset _mediaTimelineRef = DateTimeOffset.MinValue;
         private Color? _lastMediaAccent;
         private int _mediaPollTick;
+        private bool _mediaRefreshing;
+        private DispatcherTimer _quickMediaTimer;
 
         // Home bottom 4 sparkline cards
         private TextBlock _homeCpuValTb, _homeCpuSubTb;
@@ -213,7 +218,10 @@ namespace AuraBar
         private DispatcherTimer _timer;
         private const double DeckRailWidth = 84;
         private const double DeckRailGap = 16;
-        private const double MainStageHeight = 422;
+        private double MainStageHeight
+        {
+            get { return Math.Round(Math.Min(422.0, Math.Max(300.0, SystemParameters.PrimaryScreenHeight - 230.0))); }
+        }
         private const double ShortcutShelfHeight = 94;
 
         public DesktopWidgetWindow(
@@ -228,7 +236,8 @@ namespace AuraBar
             Func<string> getTimerDisplay = null,
             Func<bool> isTimerRunning = null,
             Action onToggleTimer = null,
-            Action<string> onPinnedChanged = null)
+            Action<string> onPinnedChanged = null,
+            Action<string> onJunkCleaned = null)
         {
             _theme = theme;
             _cfg = cfg;
@@ -242,6 +251,7 @@ namespace AuraBar
             _isTimerRunning = isTimerRunning;
             _onToggleTimer = onToggleTimer;
             _onPinnedChanged = onPinnedChanged;
+            _onJunkCleaned = onJunkCleaned;
 
             Title = "ZarkaShell Wallpaper HUD";
             WindowStyle = WindowStyle.None;
@@ -277,7 +287,7 @@ namespace AuraBar
                     {
                         const int WM_SYSCOMMAND = 0x0112;
                         const int SC_MINIMIZE = 0xF020;
-                        if (msg == WM_SYSCOMMAND && ((wParam.ToInt32() & 0xFFF0) == SC_MINIMIZE))
+                        if (msg == WM_SYSCOMMAND && ((wParam.ToInt64() & 0xFFF0) == SC_MINIMIZE))
                         {
                             handled = true;
                             return IntPtr.Zero;
@@ -317,12 +327,12 @@ namespace AuraBar
         private static double ComputeDashboardWidth()
         {
             double sw = SystemParameters.PrimaryScreenWidth;
-            return Math.Round(Math.Min(1220, Math.Max(940, sw - 72)));
+            return Math.Round(Math.Min(1220, Math.Max(680, sw - 48)));
         }
 
         private double MainStageWidth
         {
-            get { return Math.Max(700, Width - DeckRailWidth - DeckRailGap - 14); }
+            get { return Math.Max(540, Width - DeckRailWidth - DeckRailGap - 14); }
         }
 
         private double GetDpiScale()
@@ -632,7 +642,7 @@ namespace AuraBar
             };
             _hitRoot.PreviewMouseLeftButtonUp += (s, e) =>
             {
-                if (_peekingWallpaper)
+                if (_peekingWallpaper && (_peekPill == null || !_peekPill.IsMouseOver))
                 {
                     SetWallpaperPeek(false);
                 }
@@ -739,6 +749,11 @@ namespace AuraBar
             var card = CreatePhoneBoxCard(dock, null, null, new Thickness(14, 7, 14, 7), 20);
             card.Height = ShortcutShelfHeight;
             return card;
+        }
+
+        public void RefreshShortcutsExternal()
+        {
+            RefreshDesktopShortcuts(true);
         }
 
         private void RefreshDesktopShortcuts(bool force)
@@ -916,6 +931,12 @@ namespace AuraBar
                                 });
                             }
                         });
+                        menuItems.Add(new GlassMenuItem
+                        {
+                            Glyph = "\uE74D",
+                            Label = "Bersihkan Sampah (%TEMP%, Prefetch...)",
+                            OnClick = () => OpenJunkCleanerAtElement(tile)
+                        });
                     }
                     else
                     {
@@ -960,10 +981,9 @@ namespace AuraBar
                     }
                     var menu = new DarkGlassMenuFlyout(_theme, ShortenShortcutLabel(scItem.Name), menuItems);
                     var pt = tile.PointToScreen(new Point(0, 0));
-                    double dpi = 1.0;
-                    var src = PresentationSource.FromVisual(this);
-                    if (src != null && src.CompositionTarget != null) dpi = src.CompositionTarget.TransformToDevice.M11;
-                    OpenHudFlyout(menu, (pt.X / dpi) - 40, (pt.Y / dpi) - 185);
+                    double dpi = GetDpiScale();
+                    double estMenuH = Math.Min(380, 52 + menuItems.Count * 36);
+                    OpenHudFlyout(menu, (pt.X / dpi) - 24, (pt.Y / dpi) - estMenuH - 6);
                 };
 
                 _shortcutsStrip.Children.Add(tile);
@@ -1344,6 +1364,7 @@ namespace AuraBar
             peekPill.MouseLeave += (s, e) => { if (!_peekingWallpaper) { peekPill.Background = Brushes.Transparent; peekGlyph.Foreground = _inkMuted; peekLbl.Foreground = _inkMuted; } };
             peekPill.MouseLeftButtonDown += (s, e) => e.Handled = true;
             peekPill.MouseLeftButtonUp += (s, e) => { e.Handled = true; SetWallpaperPeek(!_peekingWallpaper); };
+            _peekPill = peekPill;
             _dotsPanel.Children.Add(peekPill);
         }
 
@@ -1825,7 +1846,7 @@ namespace AuraBar
                             double mdpi = 1.0;
                             var msrc = PresentationSource.FromVisual(this);
                             if (msrc != null && msrc.CompositionTarget != null) mdpi = msrc.CompositionTarget.TransformToDevice.M11;
-                            vm.ShowNearPoint(mpt.X / mdpi, mpt.Y / mdpi);
+                            OpenHudFlyout(vm, mpt.X / mdpi, mpt.Y / mdpi);
                         }
                     });
                     var menu = new DarkGlassMenuFlyout(_theme, "Kontrol Musik", menuItems);
@@ -2230,7 +2251,15 @@ namespace AuraBar
             grid.Children.Add(c1);
 
             var memStack = new StackPanel();
-            var memTop = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
+            var memTop = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            _sysUptimeTb = new TextBlock { Text = "Up --", FontSize = 11.5, Foreground = _inkMuted, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(_sysUptimeTb, Dock.Right);
+            memTop.Children.Add(_sysUptimeTb);
+            memTop.Children.Add(new TextBlock { Text = "MEMORY & STORAGE", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = BrViolet, VerticalAlignment = VerticalAlignment.Center });
+            memStack.Children.Add(memTop);
+
+            // Action toolbar cleanly placed below header (zero header crowding)
+            var memActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
             var optRamTxt = UiHelpers.CreateText("Optimalkan RAM", 10.5, _inkPrimary, FontWeights.SemiBold);
             var optRamBtn = new Border
             {
@@ -2238,8 +2267,7 @@ namespace AuraBar
                 BorderBrush = _inkAccent,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(9, 3, 9, 3),
-                Margin = new Thickness(8, 0, 0, 0),
+                Padding = new Thickness(10, 3.5, 10, 3.5),
                 Cursor = Cursors.Hand,
                 ToolTip = "Bebaskan cache RAM tak terpakai secara aman tanpa menutup aplikasi",
                 Child = optRamTxt
@@ -2260,28 +2288,39 @@ namespace AuraBar
                     }));
                 });
             };
-            DockPanel.SetDock(optRamBtn, Dock.Right);
-            memTop.Children.Add(optRamBtn);
+            memActions.Children.Add(optRamBtn);
 
-            _sysUptimeTb = new TextBlock { Text = "Up --", FontSize = 12, Foreground = _inkMuted, VerticalAlignment = VerticalAlignment.Center };
-            DockPanel.SetDock(_sysUptimeTb, Dock.Right);
-            memTop.Children.Add(_sysUptimeTb);
-            memTop.Children.Add(new TextBlock { Text = "MEMORY & STORAGE", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = BrViolet, VerticalAlignment = VerticalAlignment.Center });
-            memStack.Children.Add(memTop);
+            var junkTxt = UiHelpers.CreateText("Hapus Sampah", 10.5, _inkPrimary, FontWeights.SemiBold);
+            var junkBtn = new Border
+            {
+                Background = _trackBg,
+                BorderBrush = _cardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(10, 3.5, 10, 3.5),
+                Margin = new Thickness(8, 0, 0, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "Hapus permanen %TEMP%, Windows Temp, Prefetch & cache tanpa Recycle Bin",
+                Child = junkTxt
+            };
+            junkBtn.MouseLeftButtonDown += (s, e) => e.Handled = true;
+            junkBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; OpenJunkCleanerAtElement(junkBtn); };
+            memActions.Children.Add(junkBtn);
+            memStack.Children.Add(memActions);
 
-            var ramHdr = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-            _sysRamValTb = new TextBlock { Text = "0 / 0 GB", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = _inkPrimary };
+            var ramHdr = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            _sysRamValTb = new TextBlock { Text = "0 / 0 GB", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = _inkPrimary };
             DockPanel.SetDock(_sysRamValTb, Dock.Right);
             ramHdr.Children.Add(_sysRamValTb);
-            ramHdr.Children.Add(new TextBlock { Text = "RAM", FontSize = 12.5, Foreground = _inkMuted });
+            ramHdr.Children.Add(new TextBlock { Text = "RAM", FontSize = 12, Foreground = _inkMuted });
             memStack.Children.Add(ramHdr);
 
-            _sysRamFill = new Border { Height = 8, CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(ColViolet), HorizontalAlignment = HorizontalAlignment.Left, Width = 140 };
-            memStack.Children.Add(new Border { Height = 8, CornerRadius = new CornerRadius(4), Background = _trackBg, Margin = new Thickness(0, 0, 0, 18), Child = _sysRamFill });
+            _sysRamFill = new Border { Height = 7, CornerRadius = new CornerRadius(3.5), Background = new SolidColorBrush(ColViolet), HorizontalAlignment = HorizontalAlignment.Left, Width = 140 };
+            memStack.Children.Add(new Border { Height = 7, CornerRadius = new CornerRadius(3.5), Background = _trackBg, Margin = new Thickness(0, 0, 0, 11), Child = _sysRamFill });
 
             _sysDisksPanel = new StackPanel();
             memStack.Children.Add(_sysDisksPanel);
-            var c2 = CreatePhoneBoxCard(memStack, _onOpenStats, "Klik untuk cek aplikasi boros RAM", new Thickness(22, 18, 22, 18), 22);
+            var c2 = CreatePhoneBoxCard(memStack, _onOpenStats, "Klik untuk cek aplikasi boros RAM", new Thickness(20, 15, 20, 14), 22);
             Grid.SetRow(c2, 0); Grid.SetColumn(c2, 2);
             grid.Children.Add(c2);
 
@@ -2543,13 +2582,18 @@ namespace AuraBar
                 }
             }
             catch { }
+            finally { _mediaRefreshing = false; }
         }
 
         private void ScheduleQuickMediaRefresh()
         {
-            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
-            t.Tick += (s, e) => { t.Stop(); RefreshMediaAsync(); };
-            t.Start();
+            if (_quickMediaTimer == null)
+            {
+                _quickMediaTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
+                _quickMediaTimer.Tick += (s, e) => { _quickMediaTimer.Stop(); RefreshMediaAsync(); };
+            }
+            _quickMediaTimer.Stop();
+            _quickMediaTimer.Start();
         }
 
         private void UpdateTimerFallbackText()
@@ -2580,7 +2624,8 @@ namespace AuraBar
 
         private async void RefreshMediaAsync()
         {
-            if (_activePage != 0 || _mediaTitleTb == null) return;
+            if (_activePage != 0 || _mediaTitleTb == null || _mediaRefreshing) return;
+            _mediaRefreshing = true;
             try
             {
                 var info = await SystemMonitor.GetMediaStateAsync();
@@ -2653,6 +2698,7 @@ namespace AuraBar
                 }
             }
             catch { }
+            finally { _mediaRefreshing = false; }
         }
 
         private void Tick(bool force = false)
@@ -2783,7 +2829,9 @@ namespace AuraBar
                 {
                     _sysRamValTb.Text = string.Format("{0:0.1} / {1:0.1} GB ({2:0}%)", _mon.RamUsedGB, _mon.RamTotalGB, _mon.RamPercent);
                     _sysRamFill.Width = Math.Max(10, (_mon.RamPercent / 100.0) * (wideW - 48));
-                    var up = TimeSpan.FromMilliseconds(Math.Max(0, Environment.TickCount));
+                    ulong upMs = 0;
+                    try { upMs = NativeMethods.GetTickCount64(); } catch { }
+                    var up = TimeSpan.FromMilliseconds(upMs);
                     _sysUptimeTb.Text = string.Format("Up {0}j {1:00}m", (int)up.TotalHours, up.Minutes);
                     RenderDetailedDisks(wideW - 48);
                 }
@@ -2815,7 +2863,8 @@ namespace AuraBar
         {
             if (_homeDiskPanel == null) return;
             string key = DateTime.Today.ToString("yyyy-MM-dd");
-            int pending = _cfg.Todos.Count(t => !t.Done && (string.IsNullOrEmpty(t.DateKey) || t.DateKey == key));
+            var todoList = _cfg.Todos ?? new List<TodoItem>();
+            int pending = todoList.Count(t => t != null && !t.Done && (string.IsNullOrEmpty(t.DateKey) || t.DateKey == key));
             string sig = pending + "|" + string.Join(",", _mon.Drives.Take(2).Select(d => d.Name + ":" + Math.Round(d.UsedPercent) + ":" + Math.Round(d.FreeGB)));
             if (sig == _lastCompactDiskSig) return;
             _lastCompactDiskSig = sig;
@@ -2841,6 +2890,31 @@ namespace AuraBar
             }
         }
 
+        private void OpenJunkCleanerAtElement(FrameworkElement anchor)
+        {
+            var jf = new JunkCleanerFlyout(_theme, _onJunkCleaned, () =>
+            {
+                _mon.UpdateMetrics();
+                RefreshDesktopShortcuts(true);
+                Tick(true);
+            });
+            double dpi = GetDpiScale();
+            if (dpi <= 0) dpi = 1.0;
+            double left = Left + Width / 2.0 - 180;
+            double top = Top + 80;
+            try
+            {
+                if (anchor != null)
+                {
+                    var pt = anchor.PointToScreen(new Point(0, anchor.ActualHeight + 6));
+                    left = (pt.X / dpi) - 80;
+                    top = pt.Y / dpi;
+                }
+            }
+            catch { }
+            OpenHudFlyout(jf, left, top);
+        }
+
         private void RenderDetailedDisks(double barMaxW)
         {
             if (_sysDisksPanel == null) return;
@@ -2849,9 +2923,9 @@ namespace AuraBar
             _lastDetailedDiskSig = sig;
 
             _sysDisksPanel.Children.Clear();
-            foreach (var d in _mon.Drives.Take(3))
+            foreach (var d in _mon.Drives.Take(2))
             {
-                var row = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+                var row = new StackPanel { Margin = new Thickness(0, 0, 0, 7) };
                 var top = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
                 var val = new TextBlock { Text = string.Format("{0:0} / {1:0} GB ({2:0}%)", d.UsedGB, d.TotalGB, d.UsedPercent), FontSize = 11.8, Foreground = _inkSecondary };
                 DockPanel.SetDock(val, Dock.Right);
@@ -2869,7 +2943,7 @@ namespace AuraBar
         {
             if (_planAgendaList == null || _planAgendaHeaderTb == null) return;
             string key = DateTime.Today.ToString("yyyy-MM-dd");
-            var items = _cfg.Todos.Where(t => !t.Done && (string.IsNullOrEmpty(t.DateKey) || t.DateKey == key)).ToList();
+            var items = (_cfg.Todos ?? new List<TodoItem>()).Where(t => t != null && !t.Done && (string.IsNullOrEmpty(t.DateKey) || t.DateKey == key)).ToList();
             string sig = string.Join("|", items.Select(i => i.Text)) + "#" + items.Count;
             if (!force && sig == _planAgendaSig) return;
             _planAgendaSig = sig;

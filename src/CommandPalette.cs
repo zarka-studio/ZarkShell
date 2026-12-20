@@ -36,6 +36,7 @@ namespace AuraBar
         private readonly Action _onOpenMixer;
         private readonly Action _onOpenPrayer;
         private readonly Action _onCheckUpdates;
+        private readonly Action _onOpenJunkCleaner;
         private readonly TextBox _inputBox;
         private readonly StackPanel _resultsPanel;
         private List<CommandSuggestion> _currentItems = new List<CommandSuggestion>();
@@ -76,7 +77,7 @@ namespace AuraBar
             { "sydney", Tuple.Create("Sydney (AEDT)", 11.0) }
         };
 
-        public CommandPaletteFlyout(AuraTheme theme, AppConfig cfg, SystemMonitor monitor, Action onApplySettings, Action<string> onToast, Action onOpenClipboard = null, Action onOpenTimer = null, Action onPeekTray = null, Action onOpenMixer = null, Action onOpenPrayer = null, Action onCheckUpdates = null)
+        public CommandPaletteFlyout(AuraTheme theme, AppConfig cfg, SystemMonitor monitor, Action onApplySettings, Action<string> onToast, Action onOpenClipboard = null, Action onOpenTimer = null, Action onPeekTray = null, Action onOpenMixer = null, Action onOpenPrayer = null, Action onCheckUpdates = null, Action onOpenJunkCleaner = null)
             : base(theme, 400, 495)
         {
             _cfg = cfg;
@@ -89,6 +90,7 @@ namespace AuraBar
             _onOpenMixer = onOpenMixer;
             _onOpenPrayer = onOpenPrayer;
             _onCheckUpdates = onCheckUpdates;
+            _onOpenJunkCleaner = onOpenJunkCleaner;
 
             var stack = new StackPanel();
 
@@ -313,15 +315,17 @@ namespace AuraBar
             var wins = NativeMethods.GetOpenWindows(IntPtr.Zero);
             foreach (var w in wins)
             {
-                if (w.Title.ToLowerInvariant().Contains(lower) ||
-                    w.ProcessName.ToLowerInvariant().Contains(lower))
+                string wTitle = w.Title ?? "";
+                string wProc = w.ProcessName ?? "";
+                if (wTitle.ToLowerInvariant().Contains(lower) ||
+                    wProc.ToLowerInvariant().Contains(lower))
                 {
                     var wCopy = w;
                     _currentItems.Add(new CommandSuggestion
                     {
                         Glyph = "\uE737",
-                        Title = w.Title,
-                        Subtitle = "Sedang Berjalan (" + w.ProcessName + ") · Pindah ke jendela",
+                        Title = wTitle,
+                        Subtitle = "Sedang Berjalan (" + wProc + ") · Pindah ke jendela",
                         ActionLabel = "Switch to",
                         Execute = () => NativeMethods.ToggleWindowFocus(wCopy.Handle)
                     });
@@ -372,7 +376,7 @@ namespace AuraBar
 
             var chipsWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
             string[] samples = {
-                "catppuccin", "warm paper", "nord", "cyber neon",
+                "sampah", "catppuccin", "warm paper", "nord",
                 "ram", "sholat", "mixer", "dodge",
                 "catatan ide baru", "tugas review", "12*8.5", "cuaca"
             };
@@ -585,6 +589,48 @@ namespace AuraBar
                     Execute = () => { if (_onOpenPrayer != null) _onOpenPrayer(); }
                 });
             }
+            if (lower.Contains("sampah") || lower.Contains("junk") || lower.Contains("temp") || lower.Contains("prefetch") || lower.Contains("bersih") || lower.Contains("clean"))
+            {
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE74D",
+                    Title = "Hapus Sampah Permanen Sekarang (1-Klik)",
+                    Subtitle = "Hapus %TEMP%, temp, prefetch, crash & cache langsung tanpa Recycle Bin",
+                    ActionLabel = "Hapus",
+                    Execute = () =>
+                    {
+                        if (_onToast != null) _onToast("🗑 Menghapus sampah (%TEMP%, temp, prefetch)...");
+                        var defaultIds = JunkCleaner.GetCategories().Where(c => c.DefaultEnabled).Select(c => c.Id).ToList();
+                        JunkCleaner.CleanCategoriesAsync(defaultIds, true).ContinueWith(t =>
+                        {
+                            Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (t.IsFaulted || t.Result == null)
+                                {
+                                    if (_onToast != null) _onToast("⚠ Gagal membersihkan sebagian folder sampah");
+                                    return;
+                                }
+                                var r = t.Result;
+                                _monitor.UpdateMetrics();
+                                string msg = "✓ " + JunkCleaner.FormatSize(r.DeletedBytes) + " sampah dihapus permanen (" + r.DeletedFiles + " file)";
+                                if (r.ElevationCancelled) msg += " · Prefetch perlu Admin";
+                                if (_onToast != null) _onToast(msg);
+                            }));
+                        });
+                    }
+                });
+                if (_onOpenJunkCleaner != null)
+                {
+                    _currentItems.Add(new CommandSuggestion
+                    {
+                        Glyph = "\uE74D",
+                        Title = "Buka Pembersih Sampah (Pilih Folder & Pindai)",
+                        Subtitle = "Lihat ukuran %TEMP%, temp, prefetch, recent & Recycle Bin sebelum hapus",
+                        ActionLabel = "Buka",
+                        Execute = _onOpenJunkCleaner
+                    });
+                }
+            }
             if (lower == "ram" || lower.Contains("bersihkan ram") || lower.Contains("optimalkan") || lower.Contains("trim ram"))
             {
                 _currentItems.Add(new CommandSuggestion
@@ -643,6 +689,35 @@ namespace AuraBar
                     }
                 });
             }
+            if (lower.Contains("wallpaper") || lower.Contains("fit") || lower.Contains("stretch") || lower.Contains("center"))
+            {
+                string[,] fits = { { "Fill", "Penuh (Fill)" }, { "Fit", "Pas Utuh (Fit)" }, { "Stretch", "Rentang (Stretch)" }, { "Center", "Tengah (Center)" } };
+                for (int fi = 0; fi < fits.GetLength(0); fi++)
+                {
+                    string fMode = fits[fi, 0];
+                    string fLabel = fits[fi, 1];
+                    if (lower.Contains(fMode.ToLowerInvariant()) || (lower.Contains("wallpaper") && fi == 0))
+                    {
+                        _currentItems.Add(new CommandSuggestion
+                        {
+                            Glyph = "\uEB9F",
+                            Title = "Penyesuaian Wallpaper: " + fLabel,
+                            Subtitle = "Atur cara gambar wallpaper menyesuaikan resolusi layar",
+                            ActionLabel = "Terapkan",
+                            Execute = () =>
+                            {
+                                _cfg.WallpaperFitMode = fMode;
+                                ConfigManager.Save(_cfg);
+                                string curWp = NativeMethods.GetWallpaperPath();
+                                if (!string.IsNullOrEmpty(curWp)) WallpaperStudio.ApplyWallpaperEverywhere(curWp, fMode);
+                                LiquidGlassRenderer.ReleaseWallpaperCache();
+                                _onApplySettings();
+                                if (_onToast != null) _onToast("🖼 Mode Wallpaper: " + fLabel);
+                            }
+                        });
+                    }
+                }
+            }
             foreach (var preset in WallpaperStudio.GetAllPresets())
             {
                 string pNameLower = preset.Name.ToLowerInvariant();
@@ -660,7 +735,7 @@ namespace AuraBar
                         Execute = () =>
                         {
                             string path = WallpaperStudio.EnsurePresetWallpaperFile(pCopy.Id);
-                            WallpaperStudio.ApplyWallpaperEverywhere(path);
+                            WallpaperStudio.ApplyWallpaperEverywhere(path, _cfg.WallpaperFitMode);
                             _cfg.Theme = pCopy.BarTheme;
                             _cfg.AccentName = pCopy.Name;
                             _cfg.AccentHex = pCopy.AccentHex;
@@ -1052,6 +1127,7 @@ namespace AuraBar
             var tm = Regex.Match(q.ToLowerInvariant(), @"(?:time\s+in|jam\s+di|waktu\s+di)\s+(.+)");
             if (!tm.Success) return;
             string cityQuery = tm.Groups[1].Value.Trim();
+            if (cityQuery.Length < 2) return;
             foreach (var kv in CityTimeOffsets)
             {
                 if (kv.Key.Contains(cityQuery) || cityQuery.Contains(kv.Key))
@@ -1093,16 +1169,18 @@ namespace AuraBar
                 Tuple.Create("Command Prompt (CMD)", "cmd.exe", "")
             };
 
-            foreach (var app in _cfg.PinnedApps)
+            foreach (var app in (_cfg.PinnedApps ?? new List<PinnedAppItem>()))
             {
-                if (app.Name.ToLowerInvariant().Contains(lower) ||
+                if (app == null || string.IsNullOrWhiteSpace(app.Path)) continue;
+                string appName = app.Name ?? Path.GetFileNameWithoutExtension(app.Path);
+                if (appName.ToLowerInvariant().Contains(lower) ||
                     Path.GetFileNameWithoutExtension(app.Path).ToLowerInvariant().Contains(lower))
                 {
                     var appCopy = app;
                     _currentItems.Add(new CommandSuggestion
                     {
                         Glyph = "\uE737",
-                        Title = app.Name,
+                        Title = appName,
                         Subtitle = "Aplikasi Pinned · " + app.Path,
                         ActionLabel = "Buka",
                         Execute = () =>
