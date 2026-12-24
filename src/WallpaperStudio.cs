@@ -100,12 +100,28 @@ namespace AuraBar
             catch { return false; }
         }
 
+        public static void GetBestRenderPhysicalSize(out int width, out int height)
+        {
+            GetPrimaryScreenPhysicalSize(out width, out height);
+            try
+            {
+                foreach (var sc in MonitorManager.GetAllScreens())
+                {
+                    if (sc.BoundsPx.Width > width) width = sc.BoundsPx.Width;
+                    if (sc.BoundsPx.Height > height) height = sc.BoundsPx.Height;
+                }
+            }
+            catch { }
+            width = Math.Max(640, Math.Min(3840, width));
+            height = Math.Max(480, Math.Min(2160, height));
+        }
+
         public static string EnsurePresetWallpaperFile(string presetId)
         {
             Directory.CreateDirectory(WallpaperDir);
             string outPath = Path.Combine(WallpaperDir, "studio_" + presetId + ".png");
             int targetW, targetH;
-            GetPrimaryScreenPhysicalSize(out targetW, out targetH);
+            GetBestRenderPhysicalSize(out targetW, out targetH);
             int curW, curH;
             if (TryReadPngDimensions(outPath, out curW, out curH) && curW == targetW && curH == targetH)
                 return outPath;
@@ -142,7 +158,7 @@ namespace AuraBar
                 {
                     string outPath = Path.Combine(WallpaperDir, "studio_" + activeId + ".png");
                     int targetW, targetH;
-                    GetPrimaryScreenPhysicalSize(out targetW, out targetH);
+                    GetBestRenderPhysicalSize(out targetW, out targetH);
                     int curW, curH;
                     if (!TryReadPngDimensions(outPath, out curW, out curH) || curW != targetW || curH != targetH)
                     {

@@ -37,6 +37,7 @@ namespace AuraBar
         private readonly Action _onOpenPrayer;
         private readonly Action _onCheckUpdates;
         private readonly Action _onOpenJunkCleaner;
+        private readonly Action _onOpenFileShelf;
         private readonly TextBox _inputBox;
         private readonly StackPanel _resultsPanel;
         private List<CommandSuggestion> _currentItems = new List<CommandSuggestion>();
@@ -77,7 +78,7 @@ namespace AuraBar
             { "sydney", Tuple.Create("Sydney (AEDT)", 11.0) }
         };
 
-        public CommandPaletteFlyout(AuraTheme theme, AppConfig cfg, SystemMonitor monitor, Action onApplySettings, Action<string> onToast, Action onOpenClipboard = null, Action onOpenTimer = null, Action onPeekTray = null, Action onOpenMixer = null, Action onOpenPrayer = null, Action onCheckUpdates = null, Action onOpenJunkCleaner = null)
+        public CommandPaletteFlyout(AuraTheme theme, AppConfig cfg, SystemMonitor monitor, Action onApplySettings, Action<string> onToast, Action onOpenClipboard = null, Action onOpenTimer = null, Action onPeekTray = null, Action onOpenMixer = null, Action onOpenPrayer = null, Action onCheckUpdates = null, Action onOpenJunkCleaner = null, Action onOpenFileShelf = null)
             : base(theme, 400, 495)
         {
             _cfg = cfg;
@@ -91,6 +92,7 @@ namespace AuraBar
             _onOpenPrayer = onOpenPrayer;
             _onCheckUpdates = onCheckUpdates;
             _onOpenJunkCleaner = onOpenJunkCleaner;
+            _onOpenFileShelf = onOpenFileShelf;
 
             var stack = new StackPanel();
 
@@ -811,24 +813,50 @@ namespace AuraBar
             }
             if (lower.StartsWith("tugas ") || lower.StartsWith("todo "))
             {
-                string todoText = q.Substring(q.IndexOf(' ') + 1).Trim();
-                if (!string.IsNullOrEmpty(todoText))
+                string rawTodo = q.Substring(q.IndexOf(' ') + 1).Trim();
+                if (!string.IsNullOrEmpty(rawTodo))
                 {
+                    string dueTime = null;
+                    string cleanTodo = rawTodo;
+                    var tm = Regex.Match(rawTodo, @"(?:\s+(?:jam|pukul)|@)\s*(\d{1,2})[:.](\d{2})\b", RegexOptions.IgnoreCase);
+                    if (tm.Success)
+                    {
+                        int hh, mm;
+                        if (int.TryParse(tm.Groups[1].Value, out hh) && int.TryParse(tm.Groups[2].Value, out mm) && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59)
+                        {
+                            dueTime = string.Format("{0:00}:{1:00}", hh, mm);
+                            cleanTodo = (rawTodo.Substring(0, tm.Index) + rawTodo.Substring(tm.Index + tm.Length)).Trim();
+                            if (string.IsNullOrEmpty(cleanTodo)) cleanTodo = rawTodo;
+                        }
+                    }
+
                     _currentItems.Add(new CommandSuggestion
                     {
-                        Glyph = "\uE73A",
-                        Title = "Tambah Tugas Hari Ini: \"" + todoText + "\"",
-                        Subtitle = "Masuk ke Agenda Hari Ini di Planner",
+                        Glyph = dueTime != null ? "\uE823" : "\uE73A",
+                        Title = (dueTime != null ? ("⏰ Pengingat " + dueTime + ": \"") : "Tambah Tugas Hari Ini: \"") + cleanTodo + "\"",
+                        Subtitle = dueTime != null ? "Masuk Agenda Hari Ini + notifikasi otomatis pukul " + dueTime : "Masuk ke Agenda Hari Ini di Planner",
                         ActionLabel = "Tambah",
                         Execute = () =>
                         {
-                            _cfg.Todos.Insert(0, new TodoItem { Text = todoText, Done = false, DateKey = DateTime.Today.ToString("yyyy-MM-dd") });
+                            _cfg.Todos.Insert(0, new TodoItem { Text = cleanTodo, Done = false, DateKey = DateTime.Today.ToString("yyyy-MM-dd"), DueTime = dueTime });
                             ConfigManager.Save(_cfg);
                             _onApplySettings();
-                            if (_onToast != null) _onToast("✓ Tugas ditambahkan: " + todoText);
+                            if (_onToast != null) _onToast(dueTime != null ? ("⏰ Pengingat " + dueTime + ": " + cleanTodo) : ("✓ Tugas ditambahkan: " + cleanTodo));
                         }
                     });
                 }
+            }
+
+            if (_onOpenFileShelf != null && (lower.Contains("shelf") || lower.Contains("rak file") || lower.Contains("transit")))
+            {
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE8F1",
+                    Title = "Buka File Shelf (Rak Transit Drag-and-Drop)",
+                    Subtitle = "Simpan sementara & seret file lintas folder/aplikasi",
+                    ActionLabel = "Buka",
+                    Execute = _onOpenFileShelf
+                });
             }
 
             // Clipboard / Timer quick actions
@@ -852,6 +880,112 @@ namespace AuraBar
                     Subtitle = "Timer fokus 15m / 25m / 45m & Stopwatch",
                     ActionLabel = "Buka",
                     Execute = _onOpenTimer
+                });
+            }
+
+            if (lower.Contains("monitor") || lower.Contains("layar") || lower.Contains("multi"))
+            {
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE7F4",
+                    Title = "Bar Multi-Monitor: Semua Layar",
+                    Subtitle = "Tampilkan Floating Taskbar di setiap monitor yang terhubung",
+                    ActionLabel = "Terapkan",
+                    Execute = () =>
+                    {
+                        _cfg.BarMonitorMode = "All";
+                        ConfigManager.Save(_cfg);
+                        _onApplySettings();
+                        if (_onToast != null) _onToast("🖥 Taskbar aktif di Semua Monitor");
+                    }
+                });
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE7F4",
+                    Title = "Bar Multi-Monitor: Ikuti Kursor",
+                    Subtitle = "Floating Taskbar otomatis berpindah ke monitor aktif kursor",
+                    ActionLabel = "Terapkan",
+                    Execute = () =>
+                    {
+                        _cfg.BarMonitorMode = "FollowCursor";
+                        ConfigManager.Save(_cfg);
+                        _onApplySettings();
+                        if (_onToast != null) _onToast("🖱 Taskbar mengikuti monitor kursor");
+                    }
+                });
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE7F4",
+                    Title = "Bar Multi-Monitor: Monitor Utama Saja",
+                    Subtitle = "Tampilkan Floating Taskbar hanya di layar utama",
+                    ActionLabel = "Terapkan",
+                    Execute = () =>
+                    {
+                        _cfg.BarMonitorMode = "Primary";
+                        ConfigManager.Save(_cfg);
+                        _onApplySettings();
+                        if (_onToast != null) _onToast("🖥 Taskbar hanya di Monitor Utama");
+                    }
+                });
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE8A7",
+                    Title = _cfg.PerMonitorWindowFilter ? "Matikan Filter Jendela per Monitor" : "Aktifkan Filter Jendela per Monitor",
+                    Subtitle = "Setiap monitor hanya menampilkan aplikasi yang terbuka di layar tersebut",
+                    ActionLabel = "Toggle",
+                    Execute = () =>
+                    {
+                        _cfg.PerMonitorWindowFilter = !_cfg.PerMonitorWindowFilter;
+                        ConfigManager.Save(_cfg);
+                        _onApplySettings();
+                        if (_onToast != null) _onToast(_cfg.PerMonitorWindowFilter ? "✓ Filter Jendela per Monitor Aktif" : "✓ Semua jendela tampil di setiap bar");
+                    }
+                });
+            }
+
+            if (lower.Contains("hemat") || lower.Contains("gaming") || lower.Contains("kerja") || lower.Contains("otomat"))
+            {
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uEBA7",
+                    Title = (_cfg.AutoBatterySaver ? "Matikan" : "Aktifkan") + " Mode Hemat Baterai Otomatis",
+                    Subtitle = "Otomatis hemat GPU & redupkan layar saat baterai ≤ " + _cfg.BatterySaverThreshold + "%",
+                    ActionLabel = "Toggle",
+                    Execute = () =>
+                    {
+                        _cfg.AutoBatterySaver = !_cfg.AutoBatterySaver;
+                        ConfigManager.Save(_cfg);
+                        _onApplySettings();
+                        if (_onToast != null) _onToast(_cfg.AutoBatterySaver ? "🔋 Hemat Baterai Otomatis Aktif" : "Hemat Baterai Otomatis Dimatikan");
+                    }
+                });
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE7FC",
+                    Title = (_cfg.AutoGamingMode ? "Matikan" : "Aktifkan") + " Mode Gaming Otomatis",
+                    Subtitle = "Sembunyikan notifikasi & jeda tugas latar saat game fullscreen",
+                    ActionLabel = "Toggle",
+                    Execute = () =>
+                    {
+                        _cfg.AutoGamingMode = !_cfg.AutoGamingMode;
+                        ConfigManager.Save(_cfg);
+                        _onApplySettings();
+                        if (_onToast != null) _onToast(_cfg.AutoGamingMode ? "🎮 Mode Gaming Otomatis Aktif" : "Mode Gaming Otomatis Dimatikan");
+                    }
+                });
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE823",
+                    Title = (_cfg.WorkScheduleEnabled ? "Matikan" : "Aktifkan") + " Jadwal Kerja Otomatis",
+                    Subtitle = string.Format("Buka Planner otomatis Senin–Jumat ({0:00}:00–{1:00}:00)", _cfg.WorkStartHour, _cfg.WorkEndHour),
+                    ActionLabel = "Toggle",
+                    Execute = () =>
+                    {
+                        _cfg.WorkScheduleEnabled = !_cfg.WorkScheduleEnabled;
+                        ConfigManager.Save(_cfg);
+                        _onApplySettings();
+                        if (_onToast != null) _onToast(_cfg.WorkScheduleEnabled ? "💼 Jadwal Kerja Otomatis Aktif" : "Jadwal Kerja Dimatikan");
+                    }
                 });
             }
 
@@ -1039,6 +1173,7 @@ namespace AuraBar
                 if (res != null)
                 {
                     double num = Convert.ToDouble(res);
+                    if (double.IsNaN(num) || double.IsInfinity(num)) return;
                     string formatted = (Math.Abs(num % 1) < 0.000001)
                         ? num.ToString("N0", CultureInfo.InvariantCulture)
                         : num.ToString("0.####", CultureInfo.InvariantCulture);

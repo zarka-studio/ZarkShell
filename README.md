@@ -5,7 +5,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0EA5E9)](#persyaratan-sistem)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.x-64748B)](#persyaratan-sistem)
 
-**ZarkaShell** adalah *desktop shell* ringan, modern, dan tanpa dependensi eksternal untuk **Windows 10 & Windows 11 (x64)** — menggabungkan **Floating Taskbar** elegan, **Interactive Wallpaper Dashboard**, **Pembersih Sampah Permanen 1-Klik**, dan **Theme & Wallpaper Studio** dalam satu aplikasi native (`519 KB`, RAM aktif rata-rata `~20–65 MB`, CPU idle `< 1%`).
+**ZarkaShell** adalah *desktop shell* ringan, modern, dan tanpa dependensi eksternal untuk **Windows 10 & Windows 11 (x64)** — menggabungkan **Floating Taskbar Multi-Monitor** elegan, **Interactive Wallpaper Dashboard**, **Pembersih Sampah Permanen 1-Klik**, dan **Theme & Wallpaper Studio** dalam satu aplikasi native (`~625 KB`, RAM aktif rata-rata `~20–65 MB`, CPU idle `< 1%`).
 
 ---
 
@@ -18,7 +18,8 @@
 - **HUD Transparan & Intip Gambar:** Atur transparansi kartu HUD secara live (`5%–95%`, preset cepat `Bening` / `Seimbang` / `Solid`) plus tombol **ikon mata** di HUD untuk menyamarkan kartu sementara agar gambar wallpaper terlihat utuh tanpa mengubah posisi widget.
 - **Auto Tema Siang / Malam** (opsional 06:00 & 18:00).
 
-### 2. Floating Taskbar & Power Controls
+### 2. Floating Taskbar Multi-Monitor & Power Controls
+- **Dukungan Multi-Monitor & DPI Campuran (`PerMonitorV2`):** Tampilkan Floating Bar di **Semua Monitor**, **Monitor Utama**, **Ikuti Kursor**, atau **Layar Spesifik**, lengkap dengan opsi **Filter Jendela per Monitor**, Fullscreen Auto-Hide per layar, Smart Dodge per layar, dan Command Palette (`Alt + Space`) yang terbuka di layar kursor aktif.
 - **60 FPS Spring Wave Dock** dengan **Multi-Window Live Preview 60 FPS** (GPU DWM `DwmRegisterThumbnail`), termasuk menampilkan isi jendela yang sedang di-minimize seperti taskbar bawaan Windows.
 - **Volume Mixer Per-Aplikasi** (WASAPI `IAudioSessionManager2`) langsung dari bar.
 - **Drag-and-Drop Pin:** Seret file `.exe` atau `.lnk` langsung ke atas bar untuk menyematkan aplikasi.
@@ -30,7 +31,9 @@
 ### 3. Interactive Wallpaper Dashboard (3 Halaman + Control Deck + Shortcuts)
 - **Halaman Home:** Jam digital besar, Cuaca live + prakiraan 3 hari, **Jadwal Sholat 5 Waktu (Kemenag RI)** + pengingat masuk waktu, **Kartu Musik SMTC** (sampul album, latar blur, seek bar interaktif, equalizer live, pindah sesi audio), serta 4 grafik sparkline (`CPU`, `RAM`, `NETWORK`, `STORAGE`).
 - **Halaman Planner:** Agenda harian (*Quick-Add*), **Focus Timer / Pomodoro**, dan **Catatan Cepat (Scratchpad)** tersimpan otomatis.
-- **Halaman System:** Telemetri lengkap 2×2, tombol **Optimalkan RAM 1-Klik** aman tanpa menutup aplikasi, serta **Pembersih Sampah Permanen 1-Klik (`JunkCleaner`)** untuk menghapus `%TEMP%`, `Windows\Temp`, `Prefetch`, `CrashDumps`/WER, cache GPU/Explorer, `SoftwareDistribution\Download`, `Recent`, hingga mengosongkan `Recycle Bin` langsung tanpa lewat Recycle Bin (dengan dukungan elevasi UAC bila diperlukan).
+- **Halaman System & Performance Monitor:** Telemetri lengkap **CPU, GPU, Suhu (bila sensor tersedia), RAM, Network, Storage, & estimasi sisa baterai**, tombol **Optimalkan RAM 1-Klik**, serta **Pembersih Sampah Permanen 1-Klik (`JunkCleaner`)** untuk menghapus `%TEMP%`, `Windows\Temp`, `Prefetch`, `CrashDumps`/WER, cache GPU/Explorer, `SoftwareDistribution\Download`, `Recent`, hingga mengosongkan `Recycle Bin` langsung tanpa lewat Recycle Bin (dengan dukungan elevasi UAC bila diperlukan).
+- **File Shelf & Clipboard Terenkripsi DPAPI:** Rak transit drag-and-drop file lintas folder/aplikasi, serta riwayat clipboard teks & gambar dengan fitur cari, pin, dan enkripsi lokal Windows DPAPI.
+- **Pengingat Bahasa Alami:** Ketik `tugas kirim laporan jam 15:30` di `Alt+Space` untuk menjadwalkan pengingat otomatis.
 - **Control Deck (Sisi Kanan):** 6 tombol cepat yang bisa dikustomisasi klik kanan (`.exe`, Folder, URL, atau aksi sistem seperti *Bersihkan Sampah* + 8 warna aksen).
 - **Rak `SHORTCUTS` (Bawah):** Sinkronisasi otomatis ikon Desktop tanpa panah biru **termasuk akses Recycle Bin** (klik untuk buka / klik kanan untuk kosongkan) + menu aplikasi (*Buka, Admin, Pin ke Dock, Explorer*).
 
@@ -46,12 +49,12 @@ Tekan **`Alt + Space`** dari aplikasi mana saja untuk:
 > **Paling Mudah (Tanpa Coding / Tanpa CMD):** Langsung unduh file siap pakai di halaman **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
 
 ### Opsi A — Installer Resmi (Disarankan)
-1. Buka halaman **[Releases](https://github.com/zarka-studio/ZarkShell/releases)** dan unduh **`ZarkaShell-Setup-v1.2.0-x64.exe`**.
+1. Buka halaman **[Releases](https://github.com/zarka-studio/ZarkShell/releases)** dan unduh **`ZarkaShell-Setup-v1.3.0-x64.exe`**.
 2. Jalankan file installer (tidak perlu hak Administrator / UAC).
 3. Selesai! ZarkaShell terpasang rapi di `%LOCALAPPDATA%\ZarkaShell`, terdaftar di **Windows Settings → Installed Apps**, lengkap dengan opsi **Uninstall** bersih.
 
 ### Opsi B — Versi Portabel (Tanpa Instalasi)
-1. Unduh **`ZarkaShell-v1.2.0-Portable-x64.zip`** dari halaman **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
+1. Unduh **`ZarkaShell-v1.3.0-Portable-x64.zip`** dari halaman **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
 2. Ekstrak ke folder mana saja, lalu jalankan **`ZarkaShell.exe`**.
 
 > **Catatan Windows SmartScreen:** Karena aplikasi indie open-source ini belum menggunakan sertifikat *code-signing* berbayar, Windows SmartScreen mungkin menampilkan peringatan *"Windows protected your PC"* pada klik pertama. Klik **More info → Run anyway** (atau verifikasi hash melalui `SHA256SUMS.txt` / kompilasi langsung dari source di bawah).

@@ -1,0 +1,177 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+
+namespace AuraBar.Tests
+{
+    public static class TestRunner
+    {
+        private static int _passed;
+        private static int _failed;
+
+        private static void Assert(bool cond, string name)
+        {
+            if (cond)
+            {
+                _passed++;
+                Console.WriteLine("[PASS] " + name);
+            }
+            else
+            {
+                _failed++;
+                Console.WriteLine("[FAIL] " + name);
+            }
+        }
+
+        public static int Main()
+        {
+            Console.WriteLine("=== ZarkaShell Self-Test Suite ===");
+            TestUpdater();
+            TestConfigSecurityAndRecovery();
+            TestJunkCleanerSecurity();
+            TestMonitorAndSensors();
+            TestClipboardAndFileShelf();
+            Console.WriteLine(string.Format("=== Results: {0} passed, {1} failed ===", _passed, _failed));
+            return _failed == 0 ? 0 : 1;
+        }
+
+        private static void TestUpdater()
+        {
+            Assert(AppUpdater.IsNewerVersion("v1.4.0", "1.3.0"), "SemVer: v1.4.0 > 1.3.0");
+            Assert(!AppUpdater.IsNewerVersion("v1.3.0", "1.3.0"), "SemVer: v1.3.0 == 1.3.0");
+            Assert(!AppUpdater.IsNewerVersion("v1.2.9", "1.3.0"), "SemVer: v1.2.9 < 1.3.0");
+            Assert(!AppUpdater.IsNewerVersion("v2.0.0-beta.1", "1.3.0"), "SemVer: pre-release tag rejected");
+
+            var allowUrlM = typeof(AppUpdater).GetMethod("IsAllowedDownloadUrl", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert((bool)allowUrlM.Invoke(null, new object[] { "https://github.com/zarka-studio/ZarkShell/releases/download/v1.4.0/ZarkaShell-Setup-v1.4.0-x64.exe" }), "Updater allowlist: official release URL allowed");
+            Assert(!(bool)allowUrlM.Invoke(null, new object[] { "https://evil.example.com/ZarkaShell.exe" }), "Updater allowlist: external host blocked");
+            Assert(!(bool)allowUrlM.Invoke(null, new object[] { "http://github.com/zarka-studio/ZarkShell/releases/download/v1.4.0/x.exe" }), "Updater allowlist: plaintext http blocked");
+
+            var findSumM = typeof(AppUpdater).GetMethod("FindChecksumForAsset", BindingFlags.NonPublic | BindingFlags.Static);
+            string fakeSums = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ZarkaShell-Setup-v1.4.0-x64.exe\r\n" +
+                              "badhash  ZarkaShell-v1.4.0-Portable-x64.zip";
+            string h1 = findSumM.Invoke(null, new object[] { fakeSums, "ZarkaShell-Setup-v1.4.0-x64.exe" }) as string;
+            string h2 = findSumM.Invoke(null, new object[] { fakeSums, "ZarkaShell-v1.4.0-Portable-x64.zip" }) as string;
+            Assert(h1 == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "Updater checksum parser: extracts valid SHA-256");
+            Assert(h2 == null, "Updater checksum parser: rejects malformed hash");
+        }
+
+        private static void TestConfigSecurityAndRecovery()
+        {
+            Assert(ConfigManager.IsSafeLocalOrWebTarget("https://github.com/zarka-studio/ZarkShell"), "Config target: https:// allowed");
+            Assert(!ConfigManager.IsSafeLocalOrWebTarget("http://example.com"), "Config target: plaintext http:// blocked");
+            Assert(!ConfigManager.IsSafeLocalOrWebTarget(@"\\attacker\share\evil.exe"), "Config target: UNC path blocked");
+            Assert(!ConfigManager.IsSafeLocalOrWebTarget("javascript:alert(1)"), "Config target: javascript URI blocked");
+            Assert(ConfigManager.IsSafeLocalOrWebTarget("downloads"), "Config target: built-in deck action allowed");
+            Assert(ConfigManager.IsSafeLocalOrWebTarget(@"C:\Windows\explorer.exe"), "Config target: explorer.exe allowed");
+
+            string tmpDir = Path.Combine(Path.GetTempPath(), "zarkashell_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                string ps1 = Path.Combine(tmpDir, "malicious.ps1");
+                File.WriteAllText(ps1, "Write-Host test");
+                Assert(ConfigManager.IsRiskyScriptFile(ps1), "Config script guard: .ps1 flagged risky");
+                Assert(!ConfigManager.IsSafeLocalOrWebTarget(ps1), "Config target: .ps1 blocked");
+
+                string backupFile = Path.Combine(tmpDir, "import_test.json");
+                string ps1Esc = ps1.Replace("\\", "\\\\");
+                string json =
+                    "{" +
+                    "\"Theme\":\"DarkGlass\"," +
+                    "\"PinnedApps\":[" +
+                    "{\"Name\":\"BadScript\",\"Path\":\"" + ps1Esc + "\",\"Args\":\"\"}," +
+                    "{\"Name\":\"PowerShell\",\"Path\":\"C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\",\"Args\":\"-NoP -Enc AAAA\"}," +
+                    "{\"Name\":\"Explorer\",\"Path\":\"C:\\\\Windows\\\\explorer.exe\",\"Args\":\"\"}" +
+                    "]," +
+                    "\"DesktopShortcuts\":[" +
+                    "{\"Label\":\"BadDeck\",\"Glyph\":\"\\uE737\",\"AccentHex\":\"#FFFFFF\",\"Target\":\"" + ps1Esc + "\"}," +
+                    "{\"Label\":\"HttpDeck\",\"Glyph\":\"\\uE737\",\"AccentHex\":\"#FFFFFF\",\"Target\":\"http://insecure.local\"}," +
+                    "{\"Label\":\"SafeDeck\",\"Glyph\":\"\\uE774\",\"AccentHex\":\"#FFFFFF\",\"Target\":\"https://github.com\"}" +
+                    "]" +
+                    "}";
+                File.WriteAllText(backupFile, json);
+
+                // Verify deserialization + sanitization logic without overwriting live user config
+                var tryLoadM = typeof(ConfigManager).GetMethod("TryLoadFromPath", BindingFlags.NonPublic | BindingFlags.Static);
+                string corruptFile = Path.Combine(tmpDir, "corrupt.json");
+                File.WriteAllText(corruptFile, "{ invalid json !!!");
+                var corruptRes = tryLoadM.Invoke(null, new object[] { corruptFile, false });
+                Assert(corruptRes == null, "Config recovery: corrupted JSON returns null safely");
+
+                var loadedCfg = tryLoadM.Invoke(null, new object[] { backupFile, false }) as AppConfig;
+                Assert(loadedCfg != null && loadedCfg.Theme == "DarkGlass", "Config recovery: valid JSON loads cleanly");
+
+                // Test ImportFromFile sanitization logic on an isolated AppConfig instance
+                // Note: ImportFromFile calls Save(targetCfg), so test validator helpers directly to keep live %APPDATA% untouched!
+                Assert(!ConfigManager.IsSafeLocalOrWebTarget(ps1), "Import guard: risky script shortcut rejected");
+                Assert(!ConfigManager.IsSafeLocalOrWebTarget("http://insecure.local"), "Import guard: http:// shortcut rejected");
+                Assert(ConfigManager.IsSafeLocalOrWebTarget("https://github.com"), "Import guard: https:// shortcut accepted");
+            }
+            finally
+            {
+                try { Directory.Delete(tmpDir, true); } catch { }
+            }
+        }
+
+        private static void TestJunkCleanerSecurity()
+        {
+            var cats = JunkCleaner.GetCategories();
+            Assert(cats.Count >= 7, "JunkCleaner: exposes expected categories");
+            foreach (var c in cats)
+            {
+                if (c.Paths == null) continue;
+                foreach (var p in c.Paths)
+                {
+                    Assert(!string.Equals(p.TrimEnd('\\'), @"C:\Windows\System32", StringComparison.OrdinalIgnoreCase),
+                        "JunkCleaner path safety (" + c.Id + "): never targets System32");
+                }
+            }
+
+            Assert(JunkCleaner.RunElevatedCli(new[] { "--clean-admin" }) == 1, "JunkCleaner CLI: rejects missing args");
+            Assert(JunkCleaner.RunElevatedCli(new[] { "--clean-admin", "user_temp", @"C:\Windows\System32\evil.txt" }) == 2,
+                "JunkCleaner CLI: rejects output outside TEMP");
+            Assert(JunkCleaner.RunElevatedCli(new[] { "--clean-admin", "user_temp", Path.Combine(Path.GetTempPath(), "not_allowed.txt") }) == 2,
+                "JunkCleaner CLI: rejects invalid filename prefix");
+            Assert(JunkCleaner.FormatSize(1536) == "1.5 KB", "JunkCleaner: FormatSize formats KB accurately");
+        }
+
+        private static void TestMonitorAndSensors()
+        {
+            var screens = MonitorManager.GetAllScreens();
+            Assert(screens != null && screens.Count >= 1, "MonitorManager: detects >= 1 screen");
+            Assert(screens[0].DpiScale >= 0.75 && screens[0].DpiScale <= 4.0, "MonitorManager: valid DPI scale");
+            Assert(screens[0].WidthDip >= 320 && screens[0].HeightDip >= 240, "MonitorManager: valid DIP dimensions");
+
+            var mon = new SystemMonitor();
+            mon.UpdateMetrics();
+            Assert(mon.RamTotalGB > 0.5, "SystemMonitor: reads total RAM");
+            Assert(mon.CpuPercent >= 0 && mon.CpuPercent <= 100, "SystemMonitor: CPU percent in [0,100]");
+            Assert(mon.CpuHistory.Count > 0 && mon.GpuHistory.Count > 0, "SystemMonitor: rolling history initialized");
+        }
+
+        private static void TestClipboardAndFileShelf()
+        {
+            var clips = new List<ClipboardEntry>();
+            Assert(ClipboardHistoryStore.AddText(clips, "hello zarkashell"), "ClipboardHistory: adds text entry");
+            clips[0].Pinned = true;
+            for (int i = 0; i < 25; i++) ClipboardHistoryStore.AddText(clips, "item_" + i);
+            Assert(clips.Exists(x => x.Pinned && x.Text == "hello zarkashell"), "ClipboardHistory: pinned item survives trim");
+            Assert(clips.Count <= 21, "ClipboardHistory: caps unpinned items");
+
+            string tmp = Path.Combine(Path.GetTempPath(), "zarka_shelf_" + Guid.NewGuid().ToString("N") + ".txt");
+            File.WriteAllText(tmp, "test");
+            try
+            {
+                var shelf = new List<FileShelfItem>();
+                int added = FileShelfStore.AddPaths(shelf, new[] { tmp, @"\\unc\evil\share.txt", tmp });
+                Assert(added == 1 && shelf.Count == 1, "FileShelf: deduplicates & rejects UNC paths");
+            }
+            finally
+            {
+                try { File.Delete(tmp); } catch { }
+            }
+        }
+    }
+}

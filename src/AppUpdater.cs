@@ -59,7 +59,7 @@ namespace AuraBar
                 if (v != null) return string.Format("{0}.{1}.{2}", v.Major, v.Minor, Math.Max(0, v.Build));
             }
             catch { }
-            return "1.2.0";
+            return "1.3.0";
         }
 
         public static bool IsInstalledMode()

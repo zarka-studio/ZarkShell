@@ -1,5 +1,20 @@
 # Changelog — ZarkaShell by Zarka Studio
 
+## v1.3.0 (2026-12-24)
+Upgrade menyeluruh pada **Floating Taskbar Multi-Monitor**, **Wallpaper Widget Responsif**, optimasi performa *event-driven*, monitor sistem, otomatisasi cerdas, serta keamanan & pemulihan konfigurasi.
+
+### Taskbar & Performa Event-Driven
+- **Floating Taskbar Multi-Monitor (`MonitorManager` & `SecondaryBarWindow`):** Mendukung mode **Semua Monitor**, **Monitor Utama**, **Ikuti Kursor**, atau **Layar Spesifik** dengan `Filter Jendela per Monitor`, DPI campuran `PerMonitorV2`, penanganan taskbar sekunder & `Smart Dodge` per layar.
+- **Event-Driven Shell Hook (`SetWinEventHook`):** Hook Win32 native (`EVENT_SYSTEM_FOREGROUND` & `EVENT_SYSTEM_MINIMIZESTART/END`) dengan *coalescing* `60 ms` agar sorotan aplikasi aktif di Dock dan deteksi fullscreen bereaksi instan tanpa membebani CPU saat idle (`UnhookWinEvent` bersih saat keluar).
+- **Taskbar Polish & Quick Window Snap:** Ukuran tombol kapsul seragam (`26×26`), spasi tepi bar seimbang, dot indikator **File Shelf**, simetri kapsul jam dengan cache string, indikator bar aplikasi aktif `14 px`, serta menu klik kanan **`Tempel Kiri (50%)`**, **`Tempel Kanan (50%)`**, dan **`Tengah Fokus (80%)`**.
+- **File Shelf & Clipboard Terenkripsi DPAPI:** Rak transit drag-and-drop (`FileShelfFlyout` lengkap dengan jumlah item & `Salin Path`), serta riwayat clipboard teks & gambar DPAPI dengan kotak pencarian, `Enter` salin teratas, dan pin.
+
+### Wallpaper Widget, Monitor Performa, Otomatisasi, & Keamanan
+- **Wallpaper HUD Responsif & Hover Polish:** Penyesuaian otomatis lebar, tinggi panggung, jam hero, & posisi aman terhadap ukuran layar PC, DPI, dan taskbar Windows; efek hover lift halus pada kartu (`1.012×`) & tombol Play (`1.06×`), perbaikan klik kartu `STORAGE` ke halaman System (`Page 2`), 4 preset tata letak cepat (**Lengkap / Minimalis / Kerja / Monitor**), dan sakelar Control Deck / Rak Shortcuts.
+- **Monitor Performa & Baterai Adaptif:** Pemantauan utilitas **GPU**, **sensor suhu CPU** (ACPI Thermal Zone bila tersedia), estimasi **sisa baterai**, pengingat waktu sholat & agenda berjadwal (`tugas ... jam HH:mm`), serta interval polling adaptif baterai (`2 dtk` di AC → `4 dtk` di baterai).
+- **Smart Automation (`EvaluateSmartAutomation`):** Mode Hemat Baterai Otomatis, Mode Gaming Otomatis saat fullscreen, dan Jadwal Kerja Otomatis.
+- **Keamanan, Pemulihan Config, & Pengujian (`tests/`):** Validasi & sanitasi `PinnedApps` serta `DesktopShortcuts` saat load & impor (memblokir UNC, `.ps1`, URL `http://`, & argumen script berisiko), cadangan otomatis `config.lastgood.json`, serta suite unit self-test (`tests\run_tests.ps1`).
+
 ## v1.2.0 (2026-12-20)
 Pembersih sampah permanen 1-klik, penyesuaian wallpaper sesuai layar, perbaikan tata letak bar/flyout, dan peningkatan stabilitas sistem.
 

@@ -136,10 +136,12 @@ namespace AuraBar
 
         public List<double> CpuHistory { get; private set; }
         public List<double> RamHistory { get; private set; }
+        public List<double> GpuHistory { get; private set; }
         public List<double> NetDownHistory { get; private set; }
         public List<double> NetUpHistory { get; private set; }
         public List<DiskUsageInfo> Drives { get; private set; }
         public string CpuModelName { get; private set; }
+        public string GpuModelName { get; private set; }
 
         public WeatherInfo Weather { get; private set; }
         public PrayerTimesInfo PrayerTimes { get; private set; }
@@ -160,6 +162,7 @@ namespace AuraBar
             PrayerTimes = new PrayerTimesInfo();
             CpuHistory = new List<double>();
             RamHistory = new List<double>();
+            GpuHistory = new List<double>();
             NetDownHistory = new List<double>();
             NetUpHistory = new List<double>();
             Drives = new List<DiskUsageInfo>();
@@ -172,6 +175,16 @@ namespace AuraBar
             }
             catch { }
             if (string.IsNullOrEmpty(CpuModelName)) CpuModelName = Environment.ProcessorCount + "-Core Processor";
+
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000"))
+                {
+                    if (k != null) GpuModelName = ((k.GetValue("DriverDesc") as string) ?? "").Trim();
+                }
+            }
+            catch { }
+            if (string.IsNullOrEmpty(GpuModelName)) GpuModelName = "GPU";
         }
 
         private static void PushHistory(List<double> list, double val)
@@ -487,12 +500,25 @@ namespace AuraBar
         public double RamPercent { get; private set; }
         public double RamUsedGB { get; private set; }
         public double RamTotalGB { get; private set; }
+        public double GpuPercent { get; private set; }
+        public bool HasGpuSensor { get; private set; }
+        public double CpuTempC { get; private set; }
+        public bool HasTempSensor { get; private set; }
         public int BatteryPercent { get; private set; }
         public bool IsCharging { get; private set; }
         public bool HasBattery { get; private set; }
+        public string BatteryRemainingText { get; private set; }
         public bool IsOnline { get; private set; }
         public string WifiName { get { return _cachedWifi; } }
         public int BrightnessPercent { get { return _cachedBrightness; } }
+
+        private DateTime _lastGpuCheck = DateTime.MinValue;
+        private DateTime _lastGpuEnum = DateTime.MinValue;
+        private DateTime _lastTempCheck = DateTime.MinValue;
+        private volatile bool _hwSensorBusy;
+        private readonly Dictionary<string, PerformanceCounter> _gpuCounters = new Dictionary<string, PerformanceCounter>();
+        private bool _gpuCategoryChecked;
+        private bool _gpuCategoryExists;
 
         public void UpdateMetrics()
         {
@@ -536,6 +562,17 @@ namespace AuraBar
             BatteryPercent = (int)Math.Round(ps.BatteryLifePercent * 100.0);
             if (BatteryPercent > 100) BatteryPercent = 100;
             IsCharging = ps.PowerLineStatus == PowerLineStatus.Online;
+            if (!HasBattery) BatteryRemainingText = "Daya AC (Desktop)";
+            else if (IsCharging) BatteryRemainingText = BatteryPercent >= 99 ? "Baterai Penuh · Daya AC" : "Mengisi daya · Terhubung AC";
+            else if (ps.BatteryLifeRemaining > 60)
+            {
+                var rem = TimeSpan.FromSeconds(ps.BatteryLifeRemaining);
+                BatteryRemainingText = string.Format("Mode Baterai · ~{0}j {1:00}m tersisa", (int)rem.TotalHours, rem.Minutes);
+            }
+            else
+            {
+                BatteryRemainingText = "Mode Baterai";
+            }
 
             // 4. Network + Live Download/Upload Speed
             IsOnline = NetworkInterface.GetIsNetworkAvailable();
@@ -597,11 +634,166 @@ namespace AuraBar
                 RefreshDrives();
             }
 
-            // 6. Append rolling sparkline history points
+            // 6. Append rolling sparkline history points + throttled GPU/Thermal sensor poll
             PushHistory(CpuHistory, CpuPercent);
             PushHistory(RamHistory, RamPercent);
+            PushHistory(GpuHistory, GpuPercent);
             PushHistory(NetDownHistory, DownloadKBps);
             PushHistory(NetUpHistory, UploadKBps);
+
+            if (!_hwSensorBusy && ((DateTime.Now - _lastGpuCheck).TotalSeconds >= 4 || (DateTime.Now - _lastTempCheck).TotalSeconds >= 8))
+            {
+                _hwSensorBusy = true;
+                Task.Run(() => RefreshHardwareSensorsWorker());
+            }
+        }
+
+        private void RefreshHardwareSensorsWorker()
+        {
+            try
+            {
+                var now = DateTime.Now;
+                if ((now - _lastGpuCheck).TotalSeconds >= 4)
+                {
+                    _lastGpuCheck = now;
+                    SampleGpuUtilization(now);
+                }
+                if ((now - _lastTempCheck).TotalSeconds >= 8)
+                {
+                    _lastTempCheck = now;
+                    SampleThermalSensor();
+                }
+            }
+            catch { }
+            finally { _hwSensorBusy = false; }
+        }
+
+        private void SampleGpuUtilization(DateTime now)
+        {
+            try
+            {
+                if (!_gpuCategoryChecked)
+                {
+                    _gpuCategoryChecked = true;
+                    _gpuCategoryExists = PerformanceCounterCategory.Exists("GPU Engine");
+                }
+                if (!_gpuCategoryExists)
+                {
+                    HasGpuSensor = false;
+                    return;
+                }
+
+                if ((now - _lastGpuEnum).TotalSeconds >= 12 || _gpuCounters.Count == 0)
+                {
+                    _lastGpuEnum = now;
+                    var cat = new PerformanceCounterCategory("GPU Engine");
+                    string[] names = cat.GetInstanceNames();
+                    var activeSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        string inst = names[i];
+                        if (inst.IndexOf("engtype_3D", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            inst.IndexOf("engtype_Compute", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            inst.IndexOf("engtype_VideoDecode", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            activeSet.Add(inst);
+                            if (!_gpuCounters.ContainsKey(inst) && _gpuCounters.Count < 80)
+                            {
+                                try
+                                {
+                                    var pc = new PerformanceCounter("GPU Engine", "Utilization Percentage", inst, true);
+                                    pc.NextValue();
+                                    _gpuCounters[inst] = pc;
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+
+                    var stale = _gpuCounters.Keys.Where(k => !activeSet.Contains(k)).ToList();
+                    foreach (var s in stale)
+                    {
+                        try { _gpuCounters[s].Dispose(); } catch { }
+                        _gpuCounters.Remove(s);
+                    }
+                }
+
+                double sum = 0;
+                foreach (var kv in _gpuCounters.ToList())
+                {
+                    try { sum += kv.Value.NextValue(); }
+                    catch { }
+                }
+                GpuPercent = Math.Max(0, Math.Min(100, sum));
+                HasGpuSensor = _gpuCounters.Count > 0;
+            }
+            catch
+            {
+                HasGpuSensor = false;
+            }
+        }
+
+        private void SampleThermalSensor()
+        {
+            double maxC = 0;
+            bool found = false;
+
+            try
+            {
+                using (var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
+                using (var results = searcher.Get())
+                {
+                    foreach (ManagementObject obj in results)
+                    {
+                        using (obj)
+                        {
+                            object val = obj["CurrentTemperature"];
+                            if (val == null) continue;
+                            double c = (Convert.ToDouble(val) - 2732.0) / 10.0;
+                            if (c >= 15.0 && c <= 115.0)
+                            {
+                                if (!found || c > maxC) maxC = c;
+                                found = true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (!found)
+            {
+                try
+                {
+                    using (var searcher = new ManagementObjectSearcher(@"root\cimv2", "SELECT HighPrecisionTemperature, Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation"))
+                    using (var results = searcher.Get())
+                    {
+                        foreach (ManagementObject obj in results)
+                        {
+                            using (obj)
+                            {
+                                object hp = obj["HighPrecisionTemperature"];
+                                object tp = obj["Temperature"];
+                                double c = 0;
+                                if (hp != null && Convert.ToDouble(hp) > 2000)
+                                    c = (Convert.ToDouble(hp) - 2732.0) / 10.0;
+                                else if (tp != null && Convert.ToDouble(tp) > 200)
+                                    c = Convert.ToDouble(tp) - 273.15;
+
+                                if (c >= 15.0 && c <= 115.0)
+                                {
+                                    if (!found || c > maxC) maxC = c;
+                                    found = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            HasTempSensor = found;
+            if (found) CpuTempC = Math.Round(maxC, 1);
         }
 
         private void RefreshWifiName()

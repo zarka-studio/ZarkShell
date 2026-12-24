@@ -77,7 +77,11 @@ namespace AuraBar
         private TextBlock _volMixerGlyph;
         private Border _togglesCircle;
         private Border _clipCircle;
-        private readonly List<string> _clipboardHistory = new List<string>();
+        private Border _shelfCircle;
+        private Border _shelfDot;
+        private List<ClipboardEntry> _clipboardHistory = new List<ClipboardEntry>();
+        private List<FileShelfItem> _fileShelfItems = new List<FileShelfItem>();
+        private MediaStateInfo _lastMediaInfo;
 
         // Rich 2-Line Clock
         private TextBlock _clockMainText;
@@ -154,8 +158,25 @@ namespace AuraBar
         private Type _lastClosedFlyoutType;
         private DateTime _lastFlyoutClosedAt = DateTime.MinValue;
         private const int HOTKEY_SEARCH_ID = 9001;
+        private NativeMethods.WinEventDelegate _winEventCb;
+        private readonly List<IntPtr> _winEventHooks = new List<IntPtr>();
+        private DispatcherTimer _winEventCoalesce;
+        private readonly CultureInfo _idCulture = CultureInfo.GetCultureInfo("id-ID");
+        private string _lastClockMain = "";
+        private string _lastClockSec = "";
+        private string _lastClockDate = "";
         private uint _wmTaskbarCreated;
         private HwndSource _hwndSource;
+        private DisplayScreenInfo _barMonitor;
+        private double _relLeftDip;
+        private double _relTopDip;
+        private readonly List<SecondaryBarWindow> _secondaryBars = new List<SecondaryBarWindow>();
+
+        // Smart Automation runtime state
+        private bool _autoBatterySaverActive;
+        private bool _preAutoRefraction;
+        private bool _autoGamingModeActive;
+        private bool _autoWorkScheduleActive;
 
         private double DockHeight
         {
@@ -165,14 +186,12 @@ namespace AuraBar
         public MainBarWindow()
         {
             _cfg = ConfigManager.Load();
+            _barMonitor = MonitorManager.ResolveBarPrimaryTarget(_cfg);
             WallpaperStudio.RefreshStudioWallpaperForCurrentScreen(_cfg);
             _lastWallpaperSig = LiquidGlassRenderer.GetCurrentWallpaperSignature();
             if (_cfg.AutoSyncWallpaperAccent)
             {
-                int pw, ph;
-                WallpaperStudio.GetPrimaryScreenPhysicalSize(out pw, out ph);
-                double initDpi = (SystemParameters.PrimaryScreenWidth > 0) ? (pw / SystemParameters.PrimaryScreenWidth) : 1.0;
-                if (initDpi < 0.75 || initDpi > 4.0) initDpi = 1.0;
+                double initDpi = _barMonitor.DpiScale > 0 ? _barMonitor.DpiScale : 1.0;
                 var wc = LiquidGlassRenderer.ExtractWallpaperAccent(initDpi, initDpi);
                 _cfg.AccentName = "Auto";
                 _cfg.AccentHex = string.Format("#{0:X2}{1:X2}{2:X2}", wc.R, wc.G, wc.B);
@@ -223,6 +242,7 @@ namespace AuraBar
 
                 if (_cfg.KeepAwake) NativeMethods.SetKeepAwake(true);
                 ApplyWorkAreaAndTaskbar();
+                InstallWinEventHooks();
             };
 
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
@@ -245,6 +265,8 @@ namespace AuraBar
             _dodgeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(130) };
             _dodgeTimer.Tick += OnSmartDodgeTick;
 
+            _clipboardHistory = ClipboardHistoryStore.Load();
+            _fileShelfItems = FileShelfStore.Load();
             _monitor.UpdateMetrics();
             _monitor.RefreshWeatherIfNeeded(_cfg.WeatherCity);
             _monitor.RefreshPrayerTimesIfNeeded(_cfg.WeatherCity);
@@ -255,6 +277,7 @@ namespace AuraBar
             RefreshMediaAsync();
             CaptureCurrentClipboardSilent();
             SyncDesktopWidget();
+            SyncSecondaryBars();
 
             var trimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             trimTimer.Tick += (s, e) =>
@@ -406,11 +429,11 @@ namespace AuraBar
 
         private void RefreshWallpaperStripCache()
         {
-            double sh = SystemParameters.PrimaryScreenHeight;
-            if (sh <= 0) sh = 720;
+            if (_barMonitor == null) _barMonitor = MonitorManager.ResolveBarPrimaryTarget(_cfg);
+            double sh = _barMonitor.HeightDip > 0 ? _barMonitor.HeightDip : 720;
             bool atBottom = (_cfg.Position == "Bottom");
             double ratio = (DockHeight + 12.0) / sh;
-            _cachedWallpaperStrip = NativeMethods.LoadWallpaperStrip(atBottom, ratio);
+            _cachedWallpaperStrip = NativeMethods.LoadWallpaperStrip(atBottom, ratio, _barMonitor.BoundsPx.Width, _barMonitor.BoundsPx.Height);
             _cachedWallpaperAtBottom = atBottom;
         }
 
@@ -468,6 +491,12 @@ namespace AuraBar
                 handled = true;
                 return IntPtr.Zero;
             }
+            const int WM_DISPLAYCHANGE = 0x007E;
+            const int WM_DPICHANGED = 0x02E0;
+            if (msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED)
+            {
+                OnDisplayChanged(this, EventArgs.Empty);
+            }
             if (_wmTaskbarCreated != 0 && (uint)msg == _wmTaskbarCreated)
             {
                 Dispatcher.BeginInvoke(new Action(() =>
@@ -491,8 +520,26 @@ namespace AuraBar
                         try { _activeFlyout.Close(); } catch { }
                         return;
                     }
-                    Visibility = Visibility.Visible;
-                    OpenCommandPalette(Left + 210);
+                    var cursorMon = MonitorManager.GetScreenFromCursor();
+                    SecondaryBarWindow matchSec = null;
+                    for (int i = 0; i < _secondaryBars.Count; i++)
+                    {
+                        if (string.Equals(_secondaryBars[i].MonitorDeviceName, cursorMon.DeviceName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matchSec = _secondaryBars[i];
+                            break;
+                        }
+                    }
+                    if (matchSec != null)
+                    {
+                        matchSec.Visibility = Visibility.Visible;
+                        OpenCommandPaletteOnBar(matchSec, matchSec.Left + matchSec.Width / 2.0);
+                    }
+                    else
+                    {
+                        Visibility = Visibility.Visible;
+                        OpenCommandPalette(Left + Width / 2.0);
+                    }
                 }));
             }
             return IntPtr.Zero;
@@ -534,14 +581,16 @@ namespace AuraBar
             try
             {
                 if (IsClipboardExcludedForPrivacy()) return;
-                if (!Clipboard.ContainsText()) return;
-                string txt = Clipboard.GetText();
-                if (string.IsNullOrWhiteSpace(txt)) return;
-                if (txt.Length > 4000) txt = txt.Substring(0, 4000);
-                _clipboardHistory.Remove(txt);
-                _clipboardHistory.Insert(0, txt);
-                if (_clipboardHistory.Count > 10)
-                    _clipboardHistory.RemoveRange(10, _clipboardHistory.Count - 10);
+                if (Clipboard.ContainsText())
+                {
+                    string txt = Clipboard.GetText();
+                    ClipboardHistoryStore.AddText(_clipboardHistory, txt);
+                }
+                else if (Clipboard.ContainsImage())
+                {
+                    var bmp = Clipboard.GetImage();
+                    if (bmp != null) ClipboardHistoryStore.AddImage(_clipboardHistory, bmp);
+                }
             }
             catch { }
         }
@@ -600,13 +649,15 @@ namespace AuraBar
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                _barMonitor = MonitorManager.ResolveBarPrimaryTarget(_cfg);
                 WallpaperStudio.RefreshStudioWallpaperForCurrentScreen(_cfg);
                 LiquidGlassRenderer.ReleaseWallpaperCache();
                 RefreshWallpaperStripCache();
                 PositionBar();
                 ApplyWorkAreaAndTaskbar();
                 UpdateFrostClip(true);
-                if (_desktopWidget != null) _desktopWidget.ApplyTheme(_theme);
+                SyncDesktopWidget();
+                SyncSecondaryBars();
             }));
         }
 
@@ -618,6 +669,7 @@ namespace AuraBar
                 LiquidGlassRenderer.ReleaseWallpaperCache();
                 RefreshWallpaperStripCache();
                 UpdateFrostClip(true);
+                for (int i = 0; i < _secondaryBars.Count; i++) _secondaryBars[i].RecoverFromRenderFault();
                 if (_desktopWidget != null) _desktopWidget.ApplyTheme(_theme);
             }
             catch { }
@@ -630,48 +682,49 @@ namespace AuraBar
 
         private double GetDpiScale()
         {
-            try
-            {
-                var src = PresentationSource.FromVisual(this);
-                if (src != null && src.CompositionTarget != null)
-                    return src.CompositionTarget.TransformToDevice.M22;
-            }
-            catch { }
-            return 1.0;
+            return MonitorManager.GetWindowDpiScale(this, _barMonitor);
         }
 
         private void PositionBar()
         {
-            double sw = SystemParameters.PrimaryScreenWidth;
-            double sh = SystemParameters.PrimaryScreenHeight;
+            _barMonitor = MonitorManager.ResolveBarPrimaryTarget(_cfg);
+            double sw = _barMonitor.WidthDip;
+            double sh = _barMonitor.HeightDip;
+            double dpi = _barMonitor.DpiScale > 0 ? _barMonitor.DpiScale : 1.0;
             double dockH = DockHeight;
             double totalH = dockH + 28;
 
             bool isCompactMinimal = !_cfg.ShowWeather && !_cfg.ShowMedia && !_cfg.ShowStats && !_cfg.ShowSpeakers;
             double targetW = isCompactMinimal
-                ? Math.Min(sw - 36, Math.Max(760, sw * 0.78))
-                : Math.Max(920, sw - 16);
+                ? Math.Min(sw - 36, Math.Max(640, sw * 0.78))
+                : Math.Max(Math.Min(sw - 16, 920), sw - 16);
 
-            Width = Math.Min(sw - 16, targetW);
+            double barW = Math.Min(sw - 16, targetW);
+            Width = barW;
             Height = totalH;
-            Left = (sw - Width) / 2.0;
+            _relLeftDip = Math.Round((sw - barW) / 2.0);
 
             if (_cfg.Position == "Bottom")
             {
-                double dpi = GetDpiScale();
                 double trayLift = 0;
                 if (_peekingTray) trayLift = 50;
                 else if (!_cfg.HideNativeTaskbar)
                 {
-                    int trayPx = NativeMethods.GetVisibleNativeTaskbarBottomPx();
-                    if (trayPx > 0) trayLift = Math.Ceiling(trayPx / (dpi > 0 ? dpi : 1.0));
+                    int trayPx = NativeMethods.GetVisibleNativeTaskbarBottomPx(_barMonitor.BoundsPx);
+                    if (trayPx > 0) trayLift = Math.Ceiling(trayPx / dpi);
                 }
-                Top = sh - totalH - trayLift;
+                _relTopDip = sh - totalH - trayLift;
             }
             else
             {
-                Top = 1;
+                _relTopDip = 1;
             }
+
+            int physLeft = _barMonitor.BoundsPx.Left + (int)Math.Round(_relLeftDip * dpi);
+            int physTop = _barMonitor.BoundsPx.Top + (int)Math.Round(_relTopDip * dpi);
+            int physW = Math.Max(100, (int)Math.Round(barW * dpi));
+            int physH = Math.Max(32, (int)Math.Round(totalH * dpi));
+            MonitorManager.PlaceWindowPhysical(this, physLeft, physTop, physW, physH);
         }
 
         private void UpdateFrostClip(bool force = false)
@@ -700,16 +753,17 @@ namespace AuraBar
 
             if (_cfg.EnableLiquidRefraction)
             {
-                double dpi = GetDpiScale();
-                double dockLeft = Left + 4;
-                double dockTop = (_cfg.Position == "Bottom") ? (Top + Height - h - 2) : (Top + 3);
-                string sig = string.Format("{0:0}|{1:0}|{2:0}|{3:0}|{4:0}|{5}|{6}|{7}|{8}",
-                    dockLeft, dockTop, w, h, radius, _theme.Id, _cfg.AccentHex, _cfg.OpacityPercent, _lastWallpaperSig);
+                if (_barMonitor == null) _barMonitor = MonitorManager.ResolveBarPrimaryTarget(_cfg);
+                double dpi = _barMonitor.DpiScale > 0 ? _barMonitor.DpiScale : GetDpiScale();
+                double dockLeft = _relLeftDip + 4;
+                double dockTop = (_cfg.Position == "Bottom") ? (_relTopDip + Height - h - 2) : (_relTopDip + 3);
+                string sig = string.Format("{0}|{1:0}|{2:0}|{3:0}|{4:0}|{5:0}|{6}|{7}|{8}|{9}",
+                    _barMonitor.DeviceName, dockLeft, dockTop, w, h, radius, _theme.Id, _cfg.AccentHex, _cfg.OpacityPercent, _lastWallpaperSig);
                 if (!force && sig == _lastRefractSig) return;
                 _lastRefractSig = sig;
 
                 _dockBorder.Background = LiquidGlassRenderer.RenderBackdropBrush(
-                    dockLeft, dockTop, w, h, radius, dpi, dpi, _theme, _cfg.OpacityPercent);
+                    dockLeft, dockTop, w, h, radius, dpi, dpi, _theme, _cfg.OpacityPercent, _barMonitor.BoundsPx);
                 _frostImage.Visibility = Visibility.Collapsed;
                 if (_tintLayer != null) _tintLayer.Visibility = Visibility.Collapsed;
             }
@@ -878,7 +932,7 @@ namespace AuraBar
             dockLayers.Children.Add(_sheenLine);
 
             // Layer 4: Interactive Content Grid
-            var barGrid = new Grid { Margin = new Thickness(6, 0, 6, 0) };
+            var barGrid = new Grid { Margin = new Thickness(9, 0, 9, 0) };
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -948,40 +1002,44 @@ namespace AuraBar
             if (!_cfg.ShowSearchPill)
             {
                 Border compactSearch = null;
-                compactSearch = CreateCircleToggle(UiHelpers.CreateGlyph("\uE721", 11.5, _theme.Accent), () =>
+                compactSearch = CreateCircleToggle(UiHelpers.CreateGlyph("\uE721", 11.8, _theme.Accent), () =>
                 {
                     OpenCommandPalette(GetAnchorX(compactSearch) + 110);
                 }, false);
-                compactSearch.Width = 24; compactSearch.Height = 24; compactSearch.CornerRadius = new CornerRadius(12);
+                compactSearch.Width = 26; compactSearch.Height = 26; compactSearch.CornerRadius = new CornerRadius(13);
+                compactSearch.Margin = new Thickness(1, 0, 1, 0);
                 compactSearch.Background = Brushes.Transparent; compactSearch.BorderThickness = new Thickness(0);
                 AttachSimpleHoverPreview(compactSearch, "Smart Search & Perintah", "Alt+Space", new List<string> { "Cari aplikasi, file, kalkulator, perintah cepat" });
                 toggleGroup.Children.Add(compactSearch);
             }
 
-            _wifiGlyph = UiHelpers.CreateGlyph("\uE701", 11.5, _theme.Accent);
+            _wifiGlyph = UiHelpers.CreateGlyph("\uE701", 11.8, _theme.Accent);
             _wifiCircle = CreateCircleToggle(_wifiGlyph, () =>
             {
                 OpenFlyout(new QuickTogglesFlyout(_theme, _cfg, _monitor, ApplyAllSettings, UpdateMetricsUi, TogglePeekSystemTray), GetAnchorX(_wifiCircle));
             }, true);
-            _wifiCircle.Width = 24; _wifiCircle.Height = 24; _wifiCircle.CornerRadius = new CornerRadius(12);
+            _wifiCircle.Width = 26; _wifiCircle.Height = 26; _wifiCircle.CornerRadius = new CornerRadius(13);
+            _wifiCircle.Margin = new Thickness(1, 0, 1, 0);
             AttachSimpleHoverPreview(_wifiCircle, "Wi-Fi & Jaringan", "Quick Toggles", new List<string> { "Klik untuk Bluetooth, Mic Mute, Kecerahan, Keep Awake" });
             toggleGroup.Children.Add(_wifiCircle);
 
-            _togglesCircle = CreateCircleToggle(UiHelpers.CreateGlyph("\uE9E9", 11.5, _theme.TextPrimary), () =>
+            _togglesCircle = CreateCircleToggle(UiHelpers.CreateGlyph("\uE9E9", 11.8, _theme.TextPrimary), () =>
             {
                 OpenFlyout(new QuickTogglesFlyout(_theme, _cfg, _monitor, ApplyAllSettings, UpdateMetricsUi, TogglePeekSystemTray), GetAnchorX(_togglesCircle));
             }, false);
-            _togglesCircle.Width = 24; _togglesCircle.Height = 24; _togglesCircle.CornerRadius = new CornerRadius(12);
+            _togglesCircle.Width = 26; _togglesCircle.Height = 26; _togglesCircle.CornerRadius = new CornerRadius(13);
+            _togglesCircle.Margin = new Thickness(1, 0, 1, 0);
             _togglesCircle.Background = Brushes.Transparent; _togglesCircle.BorderThickness = new Thickness(0);
             AttachSimpleHoverPreview(_togglesCircle, "Quick Toggles", "Kontrol", new List<string> { "Bluetooth, Mic Mute, Cahaya Malam, Hemat Baterai" });
             toggleGroup.Children.Add(_togglesCircle);
 
-            _volMixerGlyph = UiHelpers.CreateGlyph("\uE767", 11.5, _theme.TextPrimary);
+            _volMixerGlyph = UiHelpers.CreateGlyph("\uE767", 11.8, _theme.TextPrimary);
             _volMixerCircle = CreateCircleToggle(_volMixerGlyph, () =>
             {
                 OpenFlyout(new VolumeMixerFlyout(_theme, UpdateMetricsUi), GetAnchorX(_volMixerCircle));
             }, false);
-            _volMixerCircle.Width = 24; _volMixerCircle.Height = 24; _volMixerCircle.CornerRadius = new CornerRadius(12);
+            _volMixerCircle.Width = 26; _volMixerCircle.Height = 26; _volMixerCircle.CornerRadius = new CornerRadius(13);
+            _volMixerCircle.Margin = new Thickness(1, 0, 1, 0);
             _volMixerCircle.Background = Brushes.Transparent; _volMixerCircle.BorderThickness = new Thickness(0);
             _volMixerCircle.MouseRightButtonUp += (s, e) => { e.Handled = true; AudioController.ToggleMute(); UpdateMetricsUi(); };
             _volMixerCircle.MouseDown += (s, e) => { if (e.ChangedButton == MouseButton.Middle) { e.Handled = true; AudioController.ToggleMute(); UpdateMetricsUi(); } };
@@ -989,14 +1047,73 @@ namespace AuraBar
             AttachSimpleHoverPreview(_volMixerCircle, "Volume Mixer (Per Aplikasi)", "Klik / Scroll", new List<string> { "Klik Kiri: Atur Volume per Aplikasi · Scroll: Master · Klik Kanan: Mute" });
             toggleGroup.Children.Add(_volMixerCircle);
 
-            _clipCircle = CreateCircleToggle(UiHelpers.CreateGlyph("\uF0E3", 11.5, _theme.TextPrimary), () =>
+            _clipCircle = CreateCircleToggle(UiHelpers.CreateGlyph("\uF0E3", 11.8, _theme.TextPrimary), () =>
             {
                 OpenFlyout(new ClipboardHistoryFlyout(_theme, _clipboardHistory, ShowToast), GetAnchorX(_clipCircle));
             }, false);
-            _clipCircle.Width = 24; _clipCircle.Height = 24; _clipCircle.CornerRadius = new CornerRadius(12);
+            _clipCircle.Width = 26; _clipCircle.Height = 26; _clipCircle.CornerRadius = new CornerRadius(13);
+            _clipCircle.Margin = new Thickness(1, 0, 1, 0);
             _clipCircle.Background = Brushes.Transparent; _clipCircle.BorderThickness = new Thickness(0);
-            AttachSimpleHoverPreview(_clipCircle, "Riwayat Clipboard", "10 Terakhir", new List<string> { "Klik untuk salin ulang teks yang pernah di-copy" });
+            AttachSimpleHoverPreview(_clipCircle, "Clipboard Terenkripsi", "DPAPI + Gambar", new List<string> { "Klik untuk cari, pin, atau salin ulang teks & gambar" });
             toggleGroup.Children.Add(_clipCircle);
+
+            var shelfGrid = new Grid();
+            shelfGrid.Children.Add(UiHelpers.CreateGlyph("\uE8F1", 11.8, _theme.TextPrimary));
+            _shelfDot = new Border
+            {
+                Width = 6,
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = _theme.Accent,
+                BorderBrush = _theme.IsDark ? AuraTheme.BrushFromHex("#FF141822") : Brushes.White,
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, -1, -1, 0),
+                Visibility = _fileShelfItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed
+            };
+            shelfGrid.Children.Add(_shelfDot);
+
+            _shelfCircle = CreateCircleToggle(shelfGrid, () =>
+            {
+                OpenFlyout(new FileShelfFlyout(_theme, _fileShelfItems, ShowToast, () =>
+                {
+                    if (_shelfDot != null) _shelfDot.Visibility = _fileShelfItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                }), GetAnchorX(_shelfCircle));
+            }, _fileShelfItems.Count > 0);
+            _shelfCircle.Width = 26; _shelfCircle.Height = 26; _shelfCircle.CornerRadius = new CornerRadius(13);
+            _shelfCircle.Margin = new Thickness(1, 0, 1, 0);
+            if (_fileShelfItems.Count == 0) { _shelfCircle.Background = Brushes.Transparent; _shelfCircle.BorderThickness = new Thickness(0); }
+            _shelfCircle.AllowDrop = true;
+            _shelfCircle.DragEnter += (s, e) =>
+            {
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    e.Effects = DragDropEffects.Copy;
+                    _shelfCircle.Background = _theme.AccentSoft;
+                }
+                else e.Effects = DragDropEffects.None;
+            };
+            _shelfCircle.DragLeave += (s, e) =>
+            {
+                _shelfCircle.Background = _fileShelfItems.Count > 0 ? _theme.AccentSoft : Brushes.Transparent;
+            };
+            _shelfCircle.Drop += (s, e) =>
+            {
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                    int added = FileShelfStore.AddPaths(_fileShelfItems, files);
+                    _shelfCircle.Background = _fileShelfItems.Count > 0 ? _theme.AccentSoft : Brushes.Transparent;
+                    if (added > 0)
+                    {
+                        if (_shelfDot != null) _shelfDot.Visibility = Visibility.Visible;
+                        ShowToast("📥 " + added + " file masuk ke File Shelf");
+                    }
+                }
+            };
+            AttachSimpleHoverPreview(_shelfCircle, "File Shelf (Rak Transit)", _fileShelfItems.Count + " file", new List<string> { "Seret file ke sini untuk simpan sementara, klik untuk tarik keluar" });
+            toggleGroup.Children.Add(_shelfCircle);
 
             var toggleCapsule = new Border
             {
@@ -1004,9 +1121,9 @@ namespace AuraBar
                 BorderBrush = _theme.IsDark ? AuraTheme.BrushFromHex("#1AFFFFFF") : AuraTheme.BrushFromHex("#38FFFFFF"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(Math.Max(6, radius - 6)),
-                Height = Math.Max(28, dockH - 12),
-                Padding = new Thickness(4, 0, 4, 0),
-                Margin = new Thickness(0, 0, 3, 0),
+                Height = Math.Max(30, dockH - 12),
+                Padding = new Thickness(5, 0, 5, 0),
+                Margin = new Thickness(0, 0, 5, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = toggleGroup
             };
@@ -1191,6 +1308,7 @@ namespace AuraBar
             var rightPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
             // 1. Rich 2-Line Clock -> Calendar & Agenda Flyout
+            _lastClockMain = ""; _lastClockSec = ""; _lastClockDate = "";
             var clockStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
             var timeRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
             _clockMainText = UiHelpers.CreateText("21:55", 13.5, _theme.TextPrimary, FontWeights.Bold);
@@ -1200,7 +1318,7 @@ namespace AuraBar
             timeRow.Children.Add(_clockSecText);
             _clockDateText = UiHelpers.CreateText("Sab 12 Des", 9.8, _theme.TextSecondary);
             _clockDateText.HorizontalAlignment = HorizontalAlignment.Center;
-            _clockDateText.Margin = new Thickness(0, -1.5, 0, 0);
+            _clockDateText.Margin = new Thickness(0, -0.5, 0, 0);
             if (_theme.IsDark)
             {
                 var txtShadow = new DropShadowEffect { BlurRadius = 5, ShadowDepth = 1, Opacity = 0.65, Color = Colors.Black };
@@ -1225,7 +1343,8 @@ namespace AuraBar
                     new GlassMenuItem { Glyph = "\uE713", Label = "Pengaturan ZarkaShell", OnClick = () => OpenSettingsFlyout(GetAnchorX(clockPill)) }
                 };
                 OpenFlyout(new DarkGlassMenuFlyout(_theme, "Jam & Jadwal", menu), GetAnchorX(clockPill));
-            }, null, new Thickness(8, 2, 8, 2), 13);
+            }, null, new Thickness(10, 2, 10, 2), Math.Max(6, radius - 6));
+            clockPill.MinHeight = Math.Max(30, dockH - 12);
             AttachSimpleHoverPreview(clockPill, "Kalender & Jadwal", "Klik / Klik Kanan", new List<string> { "Klik Kiri: Kalender · Klik Kanan: Jadwal Sholat, Timer, Detik" });
             rightPanel.Children.Add(clockPill);
 
@@ -1539,8 +1658,8 @@ namespace AuraBar
             };
             rightPanel.Children.Add(_updatePill);
 
-            _trayPeekBtn = CreateCircleToggle(UiHelpers.CreateGlyph("\uE70E", 10.5, _peekingTray ? _theme.Accent : _theme.TextPrimary), TogglePeekSystemTray, _peekingTray);
-            _trayPeekBtn.Width = 24; _trayPeekBtn.Height = 24; _trayPeekBtn.CornerRadius = new CornerRadius(12);
+            _trayPeekBtn = CreateCircleToggle(UiHelpers.CreateGlyph("\uE70E", 11.2, _peekingTray ? _theme.Accent : _theme.TextPrimary), TogglePeekSystemTray, _peekingTray);
+            _trayPeekBtn.Width = 26; _trayPeekBtn.Height = 26; _trayPeekBtn.CornerRadius = new CornerRadius(13);
             AttachSimpleHoverPreview(_trayPeekBtn, "Intip System Tray (^)", "USB / VPN / Tray", new List<string> { "Tampilkan taskbar bawaan sementara untuk klik ikon tray tersembunyi" });
             rightPanel.Children.Add(_trayPeekBtn);
 
@@ -1718,11 +1837,11 @@ namespace AuraBar
             {
                 grid.Children.Add(new Border
                 {
-                    Width = isActive ? 12 : 4,
+                    Width = isActive ? 14 : 5,
                     Height = 3,
                     CornerRadius = new CornerRadius(1.5),
                     Background = isActive ? _theme.Accent : _theme.TextSecondary,
-                    Opacity = isActive ? 1.0 : 0.7,
+                    Opacity = isActive ? 1.0 : 0.72,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Bottom,
                     Margin = new Thickness(0, 0, 0, 2)
@@ -1915,6 +2034,7 @@ namespace AuraBar
 
         public void ShowToast(string message, double durationSeconds)
         {
+            if (_autoGamingModeActive) return;
             if (_toastPill == null || _toastText == null) return;
             _toastText.Text = message;
             _toastPill.Background = _theme.Accent;
@@ -1926,7 +2046,7 @@ namespace AuraBar
             _toastTimer.Start();
         }
 
-        private static bool WindowMatchesPinned(WindowInfo w, PinnedAppItem p)
+        internal static bool WindowMatchesPinned(WindowInfo w, PinnedAppItem p)
         {
             if (w == null || p == null) return false;
             string pPath = (p.Path ?? "").Trim();
@@ -1994,10 +2114,21 @@ namespace AuraBar
             IntPtr curFg = NativeMethods.GetForegroundWindow();
             if (curFg != IntPtr.Zero && !IsOwnShellWindow(curFg)) _lastExternalFg = curFg;
             var allWins = NativeMethods.GetOpenWindows(hwnd);
+            for (int i = 0; i < _secondaryBars.Count; i++)
+                _secondaryBars[i].UpdateWindows(allWins, force);
+
+            bool filterPerMon = _cfg.PerMonitorWindowFilter &&
+                                string.Equals(_cfg.BarMonitorMode, "All", StringComparison.OrdinalIgnoreCase) &&
+                                _secondaryBars.Count > 0 &&
+                                _barMonitor != null;
+            var viewWins = filterPerMon
+                ? allWins.Where(w => MonitorManager.IsPointOnMonitor(w.BoundsPx, _barMonitor) ||
+                                     string.Equals(w.MonitorDeviceName, _barMonitor.DeviceName, StringComparison.OrdinalIgnoreCase)).ToList()
+                : allWins;
 
             var pinnedList = _cfg.PinnedApps ?? new List<PinnedAppItem>();
             string pinSig = string.Join(",", pinnedList.Where(a => a != null).Select(a => (a.Name ?? "") + "|" + (a.Path ?? "")));
-            string winSig = string.Join("|", allWins.Select(w => w.Handle.ToInt64() + ":" + (w.IsActive ? "1" : "0") + ":" + (w.IsMinimized ? "m" : "n")));
+            string winSig = string.Join("|", viewWins.Select(w => w.Handle.ToInt64() + ":" + (w.IsActive ? "1" : "0") + ":" + (w.IsMinimized ? "m" : "n")));
             string combinedSig = pinSig + "||" + winSig;
             if (!force && combinedSig == _lastWindowsSignature) return;
             _lastWindowsSignature = combinedSig;
@@ -2015,7 +2146,7 @@ namespace AuraBar
                     var appCopy = pinnedList[idx];
                     if (appCopy == null || string.IsNullOrWhiteSpace(appCopy.Path)) continue;
                     string appNameSafe = string.IsNullOrWhiteSpace(appCopy.Name) ? System.IO.Path.GetFileNameWithoutExtension(appCopy.Path) : appCopy.Name;
-                    var matchingWins = allWins.Where(w => WindowMatchesPinned(w, appCopy)).ToList();
+                    var matchingWins = viewWins.Where(w => WindowMatchesPinned(w, appCopy)).ToList();
                     foreach (var mw in matchingWins) matchedHandles.Add(mw.Handle);
 
                     bool isRunning = matchingWins.Count > 0;
@@ -2124,6 +2255,25 @@ namespace AuraBar
                             }
                             if (isRunning)
                             {
+                                var snapTarget = matchingWins.FirstOrDefault(w => w.IsActive) ?? matchingWins[0];
+                                menu.Add(new GlassMenuItem
+                                {
+                                    Glyph = "\uE90C",
+                                    Label = "Tempel Kiri (50%)",
+                                    OnClick = () => NativeMethods.SnapWindow(snapTarget.Handle, "Left", _cfg)
+                                });
+                                menu.Add(new GlassMenuItem
+                                {
+                                    Glyph = "\uE90D",
+                                    Label = "Tempel Kanan (50%)",
+                                    OnClick = () => NativeMethods.SnapWindow(snapTarget.Handle, "Right", _cfg)
+                                });
+                                menu.Add(new GlassMenuItem
+                                {
+                                    Glyph = "\uE740",
+                                    Label = "Tengah Fokus (80%)",
+                                    OnClick = () => NativeMethods.SnapWindow(snapTarget.Handle, "Center", _cfg)
+                                });
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE8BB",
@@ -2168,7 +2318,7 @@ namespace AuraBar
             // 2. Unpinned Running Apps (after clean separator, with Dark-Glass "Pin ke Dock" menu!)
             if (_cfg.ShowActiveWindows)
             {
-                var unpinned = allWins.Where(w => !matchedHandles.Contains(w.Handle)).Take(12).ToList();
+                var unpinned = viewWins.Where(w => !matchedHandles.Contains(w.Handle)).Take(12).ToList();
                 if (unpinned.Count > 0)
                 {
                     if (_cfg.ShowPinnedApps && _cfg.PinnedApps.Count > 0)
@@ -2218,6 +2368,24 @@ namespace AuraBar
                                         }
                                     });
                                 }
+                                menu.Add(new GlassMenuItem
+                                {
+                                    Glyph = "\uE90C",
+                                    Label = "Tempel Kiri (50%)",
+                                    OnClick = () => NativeMethods.SnapWindow(winCopy.Handle, "Left", _cfg)
+                                });
+                                menu.Add(new GlassMenuItem
+                                {
+                                    Glyph = "\uE90D",
+                                    Label = "Tempel Kanan (50%)",
+                                    OnClick = () => NativeMethods.SnapWindow(winCopy.Handle, "Right", _cfg)
+                                });
+                                menu.Add(new GlassMenuItem
+                                {
+                                    Glyph = "\uE740",
+                                    Label = "Tengah Fokus (80%)",
+                                    OnClick = () => NativeMethods.SnapWindow(winCopy.Handle, "Center", _cfg)
+                                });
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE8BB",
@@ -2353,6 +2521,26 @@ namespace AuraBar
                 }
             }
 
+            // Timed natural-language Todo reminders ("tugas ... jam HH:mm")
+            if (_cfg.Todos != null)
+            {
+                string hmNow = DateTime.Now.ToString("HH:mm");
+                bool changed = false;
+                for (int ti = 0; ti < _cfg.Todos.Count; ti++)
+                {
+                    var td = _cfg.Todos[ti];
+                    if (td == null || td.Done || td.Notified || string.IsNullOrEmpty(td.DueTime)) continue;
+                    if (!string.IsNullOrEmpty(td.DateKey) && td.DateKey != todayKey) continue;
+                    if (string.Equals(td.DueTime.Trim(), hmNow, StringComparison.Ordinal))
+                    {
+                        td.Notified = true;
+                        changed = true;
+                        ShowToast("⏰ Pengingat (" + td.DueTime + "): " + td.Text, 5.0);
+                    }
+                }
+                if (changed) ConfigManager.Save(_cfg);
+            }
+
             if (_timerRunning)
             {
                 if (_isStopwatchMode)
@@ -2378,10 +2566,25 @@ namespace AuraBar
             if (_cfg.HideNativeTaskbar && !_peekingTray)
                 NativeMethods.SetNativeTaskbarVisible(false);
 
+            if (string.Equals(_cfg.BarMonitorMode, "FollowCursor", StringComparison.OrdinalIgnoreCase) && _activeFlyout == null)
+            {
+                var curMon = MonitorManager.GetScreenFromCursor();
+                if (_barMonitor != null && !string.Equals(curMon.DeviceName, _barMonitor.DeviceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    _barMonitor = curMon;
+                    RefreshWallpaperStripCache();
+                    PositionBar();
+                    ApplyWorkAreaAndTaskbar();
+                    UpdateFrostClip(true);
+                    if (_desktopWidget != null && string.Equals(_cfg.HudMonitorTarget, "FollowBar", StringComparison.OrdinalIgnoreCase))
+                        SyncDesktopWidget();
+                }
+            }
+
             if (_cfg.AutoHideFullscreen)
             {
                 var hwnd = new WindowInteropHelper(this).Handle;
-                bool isFs = NativeMethods.IsFullscreenAppActive(hwnd);
+                bool isFs = NativeMethods.IsFullscreenAppActive(hwnd, _barMonitor != null ? (System.Drawing.Rectangle?)_barMonitor.BoundsPx : null);
                 if (isFs && !_hiddenByFullscreen)
                 {
                     _hiddenByFullscreen = true;
@@ -2408,7 +2611,10 @@ namespace AuraBar
                 if (!_dodgedHidden) Visibility = Visibility.Visible;
             }
 
-            if (Visibility == Visibility.Visible)
+            for (int i = 0; i < _secondaryBars.Count; i++)
+                _secondaryBars[i].SyncFastTick(_activeFlyout != null);
+
+            if (Visibility == Visibility.Visible || _secondaryBars.Count > 0)
             {
                 RefreshActiveWindows(false);
             }
@@ -2419,9 +2625,9 @@ namespace AuraBar
             if (_cfg.HideNativeTaskbar && !_peekingTray)
                 NativeMethods.SetNativeTaskbarVisible(false);
 
-            // Auto-track native Windows taskbar visibility/auto-hide transitions so AuraBar NEVER overlaps Shell_TrayWnd!
+            // Auto-track native Windows taskbar visibility/auto-hide transitions so ZarkaShell NEVER overlaps Shell_TrayWnd!
             int curTrayPx = (!_cfg.HideNativeTaskbar && _cfg.Position == "Bottom")
-                ? NativeMethods.GetVisibleNativeTaskbarBottomPx()
+                ? NativeMethods.GetVisibleNativeTaskbarBottomPx(_barMonitor != null ? (System.Drawing.Rectangle?)_barMonitor.BoundsPx : null)
                 : 0;
             if (curTrayPx != _lastNativeTrayPx)
             {
@@ -2450,17 +2656,29 @@ namespace AuraBar
             if (_metricsTickCount >= 150)
             {
                 _metricsTickCount = 0;
-                if (_cfg.AutoCheckUpdates) CheckUpdatesBackgroundAsync(false);
-                try
+                if (_cfg.AutoCheckUpdates && !_autoGamingModeActive) CheckUpdatesBackgroundAsync(false);
+                if (!_autoGamingModeActive)
                 {
-                    using (var curProc = Process.GetCurrentProcess())
+                    try
                     {
-                        if (curProc.WorkingSet64 > 85L * 1024L * 1024L)
-                            NativeMethods.TrimMemory();
+                        using (var curProc = Process.GetCurrentProcess())
+                        {
+                            if (curProc.WorkingSet64 > 85L * 1024L * 1024L)
+                                NativeMethods.TrimMemory();
+                        }
                     }
+                    catch { }
                 }
-                catch { }
             }
+
+            EvaluateSmartAutomation();
+
+            // Adaptive telemetry cadence: conserve laptop battery (4s) vs full 2s on AC power
+            var desiredMetricsInterval = (_monitor.HasBattery && !_monitor.IsCharging)
+                ? TimeSpan.FromSeconds(4)
+                : TimeSpan.FromSeconds(2);
+            if (_metricsTimer != null && _metricsTimer.Interval != desiredMetricsInterval)
+                _metricsTimer.Interval = desiredMetricsInterval;
 
             // Keep background metrics, Weather/Prayer sync, and Battery Guardian alive even when Smart-Dodged (only pause during fullscreen apps/games)
             if (_hiddenByFullscreen) return;
@@ -2510,7 +2728,8 @@ namespace AuraBar
             try
             {
                 var info = await SystemMonitor.GetMediaStateAsync();
-                if (seq != _mediaRefreshSeq) return;
+                _lastMediaInfo = info;
+                if (seq != _mediaRefreshSeq || _mediaTitleTb == null) return;
                 if (info.HasMedia && !_timerRunning)
                 {
                     _mediaShowingTrack = true;
@@ -2573,11 +2792,66 @@ namespace AuraBar
         {
             if (_clockMainText == null) return;
             var now = DateTime.Now;
-            var idCulture = CultureInfo.GetCultureInfo("id-ID");
-            _clockMainText.Text = now.ToString("HH:mm");
-            _clockSecText.Text = _cfg.ShowClockSeconds ? (":" + now.ToString("ss")) : "";
-            _clockSecText.Visibility = _cfg.ShowClockSeconds ? Visibility.Visible : Visibility.Collapsed;
-            _clockDateText.Text = now.ToString("ddd dd MMM", idCulture);
+            string mainStr = now.ToString("HH:mm");
+            string secStr = _cfg.ShowClockSeconds ? (":" + now.ToString("ss")) : "";
+            string dateStr = now.ToString("ddd dd MMM", _idCulture);
+            if (mainStr != _lastClockMain) { _lastClockMain = mainStr; _clockMainText.Text = mainStr; }
+            if (secStr != _lastClockSec) { _lastClockSec = secStr; _clockSecText.Text = secStr; }
+            var secVis = _cfg.ShowClockSeconds ? Visibility.Visible : Visibility.Collapsed;
+            if (_clockSecText.Visibility != secVis) _clockSecText.Visibility = secVis;
+            if (dateStr != _lastClockDate) { _lastClockDate = dateStr; _clockDateText.Text = dateStr; }
+        }
+
+        private void InstallWinEventHooks()
+        {
+            if (_winEventCb != null) return;
+            try
+            {
+                _winEventCoalesce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+                _winEventCoalesce.Tick += (s, e) =>
+                {
+                    _winEventCoalesce.Stop();
+                    if (_cleanedUp) return;
+                    if (_cfg.AutoHideFullscreen)
+                    {
+                        var hwnd = new WindowInteropHelper(this).Handle;
+                        bool isFs = NativeMethods.IsFullscreenAppActive(hwnd, _barMonitor != null ? (System.Drawing.Rectangle?)_barMonitor.BoundsPx : null);
+                        if (isFs && !_hiddenByFullscreen)
+                        {
+                            _hiddenByFullscreen = true;
+                            _hoverPreview.HidePreview();
+                            if (_livePreview != null) _livePreview.HideImmediate();
+                            Visibility = Visibility.Hidden;
+                        }
+                        else if (!isFs && _hiddenByFullscreen)
+                        {
+                            _hiddenByFullscreen = false;
+                            if (!_dodgedHidden) Visibility = Visibility.Visible;
+                        }
+                    }
+                    if (Visibility == Visibility.Visible || _secondaryBars.Count > 0)
+                        RefreshActiveWindows(false);
+                };
+
+                _winEventCb = (hHook, evType, hwnd, idObj, idChild, tid, time) =>
+                {
+                    if (_cleanedUp || idObj != 0 || idChild != 0 || hwnd == IntPtr.Zero) return;
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (_cleanedUp || _winEventCoalesce == null) return;
+                        if (!_winEventCoalesce.IsEnabled) _winEventCoalesce.Start();
+                    }));
+                };
+
+                uint flags = NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS;
+                IntPtr h1 = NativeMethods.SetWinEventHook(NativeMethods.EVENT_SYSTEM_FOREGROUND, NativeMethods.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _winEventCb, 0, 0, flags);
+                IntPtr h2 = NativeMethods.SetWinEventHook(NativeMethods.EVENT_SYSTEM_MINIMIZESTART, NativeMethods.EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, _winEventCb, 0, 0, flags);
+                foreach (var h in new[] { h1, h2 })
+                {
+                    if (h != IntPtr.Zero) _winEventHooks.Add(h);
+                }
+            }
+            catch { }
         }
 
         private void UpdateWeatherUi()
@@ -2658,6 +2932,11 @@ namespace AuraBar
 
         private void OpenFlyout(GlassFlyoutBase flyout, double anchorX)
         {
+            OpenFlyoutOnBar(this, flyout, anchorX);
+        }
+
+        private void OpenFlyoutOnBar(Window targetBar, GlassFlyoutBase flyout, double anchorX, bool? forceBarAtTop = null)
+        {
             CancelPendingPreview();
             _hoverPreview.HidePreview();
             if (_livePreview != null) _livePreview.HideImmediate();
@@ -2687,7 +2966,7 @@ namespace AuraBar
                     _lastFlyoutClosedAt = DateTime.Now;
                 }
             };
-            flyout.ShowNearAnchor(this, anchorX, _cfg.Position == "Top");
+            flyout.ShowNearAnchor(targetBar ?? this, anchorX, forceBarAtTop ?? (_cfg.Position == "Top"));
         }
 
         private void OpenJunkCleanerFlyout(double anchorX)
@@ -2702,14 +2981,30 @@ namespace AuraBar
 
         private void OpenCommandPalette(double anchorX)
         {
-            OpenFlyout(new CommandPaletteFlyout(_theme, _cfg, _monitor, ApplyAllSettings, ShowToast,
-                () => OpenFlyout(new ClipboardHistoryFlyout(_theme, _clipboardHistory, ShowToast), Left + 240),
-                () => OpenTimerFlyout(Left + Width - 220),
+            OpenCommandPaletteOnBar(this, anchorX);
+        }
+
+        private void OpenCommandPaletteOnBar(Window targetBar, double anchorX)
+        {
+            Window bar = targetBar ?? this;
+            OpenFlyoutOnBar(bar, new CommandPaletteFlyout(_theme, _cfg, _monitor, ApplyAllSettings, ShowToast,
+                () => OpenFlyoutOnBar(bar, new ClipboardHistoryFlyout(_theme, _clipboardHistory, ShowToast), bar.Left + 240),
+                () => OpenFlyoutOnBar(bar, new TimerFocusFlyout(
+                    _theme, GetFormattedTimerText, () => _timerRunning, () => _isStopwatchMode,
+                    (secs, isBreak) => { _isStopwatchMode = false; _pomoBreakMode = isBreak; _pomoSeconds = secs; _timerRunning = false; UpdateTimerCardText(); },
+                    () => { _timerRunning = !_timerRunning; UpdateTimerCardText(); },
+                    () => { _timerRunning = false; if (_isStopwatchMode) _stopwatchSeconds = 0; else _pomoSeconds = _pomoBreakMode ? (5 * 60) : (25 * 60); UpdateTimerCardText(); },
+                    (toStopwatch) => { _isStopwatchMode = toStopwatch; _timerRunning = false; UpdateTimerCardText(); }
+                ), bar.Left + bar.Width - 220),
                 TogglePeekSystemTray,
-                () => OpenFlyout(new VolumeMixerFlyout(_theme, UpdateMetricsUi), Left + 160),
-                () => OpenFlyout(new PrayerTimesFlyout(_theme, _monitor, _cfg, () => _monitor.RefreshPrayerTimesIfNeeded(_cfg.WeatherCity, true)), Left + Width / 2.0),
+                () => OpenFlyoutOnBar(bar, new VolumeMixerFlyout(_theme, UpdateMetricsUi), bar.Left + 160),
+                () => OpenFlyoutOnBar(bar, new PrayerTimesFlyout(_theme, _monitor, _cfg, () => _monitor.RefreshPrayerTimesIfNeeded(_cfg.WeatherCity, true)), bar.Left + bar.Width / 2.0),
                 () => CheckUpdatesBackgroundAsync(true),
-                () => OpenJunkCleanerFlyout(Left + 260)), anchorX);
+                () => OpenFlyoutOnBar(bar, new JunkCleanerFlyout(_theme, ShowToast, () => { _monitor.UpdateMetrics(); UpdateMetricsUi(); if (_desktopWidget != null) _desktopWidget.RefreshShortcutsExternal(); }), bar.Left + 260),
+                () => OpenFlyoutOnBar(bar, new FileShelfFlyout(_theme, _fileShelfItems, ShowToast, () =>
+                {
+                    if (_shelfDot != null) _shelfDot.Visibility = _fileShelfItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                }), bar.Left + 240)), anchorX);
         }
 
         private void OpenTimerFlyout(double anchorX)
@@ -2734,12 +3029,44 @@ namespace AuraBar
             _dockBorder.CornerRadius = new CornerRadius(radius);
             if (_tintLayer != null) _tintLayer.Background = _theme.BarBackground;
             UpdateFrostClip();
+            for (int i = 0; i < _secondaryBars.Count; i++) _secondaryBars[i].ApplyLiveStyleOnly(_theme);
             if (_desktopWidget != null) _desktopWidget.UpdateTintOnly(_theme);
         }
 
         private void OpenSettingsFlyout(double anchorX)
         {
-            OpenFlyout(new SettingsFlyout(_theme, _cfg, ApplyAllSettings, ApplyLiveStyleOnly, ExitApp, CheckAutoDayNightTheme, ExitForUpdate, RefreshUpdateNotificationUi), anchorX);
+            OpenSettingsFlyoutOnBar(this, anchorX);
+        }
+
+        private void OpenSettingsFlyoutOnBar(Window targetBar, double anchorX)
+        {
+            OpenFlyoutOnBar(targetBar ?? this, new SettingsFlyout(_theme, _cfg, ApplyAllSettings, ApplyLiveStyleOnly, ExitApp, CheckAutoDayNightTheme, ExitForUpdate, RefreshUpdateNotificationUi, () =>
+            {
+                if (_desktopWidget != null) _desktopWidget.ResetPosition();
+            }), anchorX);
+        }
+
+        private void OpenPowerMenuOnBar(Window targetBar, double anchorX)
+        {
+            var menu = new List<GlassMenuItem>
+            {
+                new GlassMenuItem { Glyph = "\uE9D9", Label = "Task Manager", OnClick = () => { try { Process.Start("taskmgr.exe"); } catch { } } },
+                new GlassMenuItem { Glyph = "\uE756", Label = "Terminal", OnClick = () => { try { Process.Start("wt.exe"); } catch { try { Process.Start("cmd.exe"); } catch { } } } },
+                new GlassMenuItem { Glyph = "\uE8B7", Label = "File Explorer", OnClick = () => { try { Process.Start("explorer.exe"); } catch { } } },
+                new GlassMenuItem { Glyph = "\uE713", Label = "Pengaturan Windows", OnClick = () => { try { Process.Start(new ProcessStartInfo("ms-settings:") { UseShellExecute = true }); } catch { } } },
+                new GlassMenuItem { Glyph = "\uE790", Label = "Kustomisasi ZarkaShell", OnClick = () => OpenSettingsFlyoutOnBar(targetBar, anchorX) },
+                new GlassMenuItem { Glyph = "\uE72E", Label = "Kunci Layar (Win+L)", OnClick = () => { try { NativeMethods.LockWorkStation(); } catch { } } },
+                new GlassMenuItem { Glyph = "\uE708", Label = "Tidur (Sleep)", OnClick = () => { try { System.Windows.Forms.Application.SetSuspendState(System.Windows.Forms.PowerState.Suspend, false, false); } catch { } } },
+                new GlassMenuItem { Glyph = "\uE777", Label = "Restart", IsDanger = true, OnClick = () => {
+                    if (MessageBox.Show("Yakin ingin me-restart komputer sekarang?", "Konfirmasi Restart — ZarkaShell", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                        try { Process.Start("shutdown", "/r /t 0"); } catch { }
+                } },
+                new GlassMenuItem { Glyph = "\uE7E8", Label = "Matikan (Shutdown)", IsDanger = true, OnClick = () => {
+                    if (MessageBox.Show("Yakin ingin mematikan komputer sekarang?", "Konfirmasi Shutdown — ZarkaShell", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+                        try { Process.Start("shutdown", "/s /t 0"); } catch { }
+                } }
+            };
+            OpenFlyoutOnBar(targetBar ?? this, new DarkGlassMenuFlyout(_theme, "Power User", menu), anchorX);
         }
 
         private double GetMouseAnchorX()
@@ -2780,12 +3107,12 @@ namespace AuraBar
                             () => { _timerRunning = !_timerRunning; UpdateTimerCardText(); },
                             msg => { RefreshActiveWindows(true); ShowToast(msg); },
                             msg => { _monitor.UpdateMetrics(); UpdateMetricsUi(); ShowToast(msg); });
-                        _desktopWidget.SetOwnerBarHwnd(new WindowInteropHelper(this).Handle);
+                        _desktopWidget.SetOwnerBarHwnd(new WindowInteropHelper(this).Handle, _barMonitor);
                         _desktopWidget.Show();
                     }
                     else
                     {
-                        _desktopWidget.SetOwnerBarHwnd(new WindowInteropHelper(this).Handle);
+                        _desktopWidget.SetOwnerBarHwnd(new WindowInteropHelper(this).Handle, _barMonitor);
                         _desktopWidget.ApplyTheme(_theme);
                         if (!_desktopWidget.IsVisible) _desktopWidget.Show();
                     }
@@ -2843,6 +3170,7 @@ namespace AuraBar
                 RefreshWallpaperStripCache();
             }
             _theme = AuraTheme.Get(_cfg.Theme, _cfg.AccentHex, _cfg.OpacityPercent);
+            _barMonitor = MonitorManager.ResolveBarPrimaryTarget(_cfg);
             BuildUi();
             PositionBar();
             ApplyWorkAreaAndTaskbar();
@@ -2852,6 +3180,140 @@ namespace AuraBar
             RefreshActiveWindows(true);
             RefreshMediaAsync();
             SyncDesktopWidget();
+            SyncSecondaryBars();
+        }
+
+        private void EvaluateSmartAutomation()
+        {
+            try
+            {
+                // 1. Auto Gaming Mode (triggered by fullscreen 3D/game window)
+                bool wantGaming = _cfg.AutoGamingMode && _hiddenByFullscreen;
+                if (wantGaming != _autoGamingModeActive)
+                {
+                    _autoGamingModeActive = wantGaming;
+                }
+
+                // 2. Auto Battery Saver (reduces GPU refraction & dims screen gently on low battery)
+                bool lowBatCondition = _cfg.AutoBatterySaver && _monitor.HasBattery && !_monitor.IsCharging && _monitor.BatteryPercent <= _cfg.BatterySaverThreshold;
+                bool restoreBatCondition = !_cfg.AutoBatterySaver || !_monitor.HasBattery || _monitor.IsCharging || _monitor.BatteryPercent >= _cfg.BatterySaverThreshold + 5;
+
+                if (lowBatCondition && !_autoBatterySaverActive)
+                {
+                    _autoBatterySaverActive = true;
+                    _preAutoRefraction = _cfg.EnableLiquidRefraction;
+                    if (_cfg.EnableLiquidRefraction)
+                    {
+                        _cfg.EnableLiquidRefraction = false;
+                        UpdateFrostClip(true);
+                    }
+                    if (_monitor.BrightnessPercent > 45)
+                        _monitor.SetBrightness(45);
+                    ShowToast("🔋 Mode Hemat Baterai Otomatis aktif (≤ " + _cfg.BatterySaverThreshold + "%)");
+                }
+                else if (restoreBatCondition && _autoBatterySaverActive)
+                {
+                    _autoBatterySaverActive = false;
+                    if (_preAutoRefraction && !_cfg.EnableLiquidRefraction)
+                    {
+                        _cfg.EnableLiquidRefraction = true;
+                        UpdateFrostClip(true);
+                    }
+                    ShowToast("⚡ Daya pulih — Mode Hemat Baterai Otomatis selesai");
+                }
+
+                // 3. Work Schedule Automation (Mon-Fri inside WorkStartHour..WorkEndHour)
+                bool inWorkWindow = false;
+                if (_cfg.WorkScheduleEnabled)
+                {
+                    var now = DateTime.Now;
+                    bool isWeekday = now.DayOfWeek >= DayOfWeek.Monday && now.DayOfWeek <= DayOfWeek.Friday;
+                    if (isWeekday)
+                    {
+                        int h = now.Hour;
+                        int start = _cfg.WorkStartHour;
+                        int end = _cfg.WorkEndHour;
+                        inWorkWindow = (start <= end) ? (h >= start && h < end) : (h >= start || h < end);
+                    }
+                }
+
+                if (inWorkWindow && !_autoWorkScheduleActive)
+                {
+                    _autoWorkScheduleActive = true;
+                    if (_desktopWidget != null && _cfg.ShowHudAgenda)
+                        _desktopWidget.SetActivePageExternal(1);
+                    ShowToast("💼 Jadwal Kerja Aktif — Planner dibuka");
+                }
+                else if (!inWorkWindow && _autoWorkScheduleActive)
+                {
+                    _autoWorkScheduleActive = false;
+                    if (_desktopWidget != null)
+                        _desktopWidget.SetActivePageExternal(Math.Max(0, Math.Min(2, _cfg.DefaultHudPage)));
+                    ShowToast("🏠 Jam kerja selesai — HUD kembali ke halaman awal");
+                }
+            }
+            catch { }
+        }
+
+        private void SyncSecondaryBars()
+        {
+            try
+            {
+                bool wantAll = string.Equals(_cfg.BarMonitorMode, "All", StringComparison.OrdinalIgnoreCase);
+                var screens = MonitorManager.GetAllScreens();
+                var secondaryTargets = new List<DisplayScreenInfo>();
+                if (wantAll && screens.Count > 1 && _barMonitor != null)
+                {
+                    for (int i = 0; i < screens.Count; i++)
+                    {
+                        if (!string.Equals(screens[i].DeviceName, _barMonitor.DeviceName, StringComparison.OrdinalIgnoreCase))
+                            secondaryTargets.Add(screens[i]);
+                    }
+                }
+
+                // Close any removed or no-longer-needed secondary bars
+                for (int i = _secondaryBars.Count - 1; i >= 0; i--)
+                {
+                    var sec = _secondaryBars[i];
+                    var match = secondaryTargets.FirstOrDefault(m => string.Equals(m.DeviceName, sec.MonitorDeviceName, StringComparison.OrdinalIgnoreCase));
+                    if (match == null)
+                    {
+                        sec.Cleanup();
+                        _secondaryBars.RemoveAt(i);
+                    }
+                    else
+                    {
+                        sec.RebuildForThemeAndMonitor(match, _theme, _lastWallpaperSig);
+                        secondaryTargets.Remove(match);
+                    }
+                }
+
+                // Create missing secondary bars
+                for (int i = 0; i < secondaryTargets.Count; i++)
+                {
+                    var mon = secondaryTargets[i];
+                    var sec = new SecondaryBarWindow(
+                        mon,
+                        _cfg,
+                        _theme,
+                        (bar, ax) => OpenCommandPaletteOnBar(bar, ax),
+                        (bar, ax) => OpenSettingsFlyoutOnBar(bar, ax),
+                        (bar, ax) => OpenFlyoutOnBar(bar, new VolumeMixerFlyout(_theme, UpdateMetricsUi), ax),
+                        (bar, ax) => OpenFlyoutOnBar(bar, new CalendarAgendaFlyout(_theme, _cfg), ax),
+                        (bar, ax) => OpenPowerMenuOnBar(bar, ax),
+                        (bar, flyout, ax) => OpenFlyoutOnBar(bar, flyout, ax),
+                        (h, allowMin) => FocusOrRestoreWindow(h, allowMin),
+                        ShowToast,
+                        () => RefreshActiveWindows(true),
+                        () => _activeFlyout != null);
+                    _secondaryBars.Add(sec);
+                    sec.Show();
+                }
+
+                if (_secondaryBars.Count > 0)
+                    RefreshActiveWindows(true);
+            }
+            catch (Exception ex) { Log.Error("SyncSecondaryBars", ex); }
         }
 
         private void OnSmartDodgeTick(object sender, EventArgs e)
@@ -2862,19 +3324,20 @@ namespace AuraBar
                 var hwnd = new WindowInteropHelper(this).Handle;
                 var hudHwnd = _desktopWidget != null ? new WindowInteropHelper(_desktopWidget).Handle : IntPtr.Zero;
                 bool atBottom = (_cfg.Position == "Bottom");
-                double dpi = GetDpiScale();
-                int sh = System.Windows.Forms.Screen.PrimaryScreen.Bounds.Height;
+                if (_barMonitor == null) _barMonitor = MonitorManager.ResolveBarPrimaryTarget(_cfg);
+                double dpi = _barMonitor.DpiScale > 0 ? _barMonitor.DpiScale : GetDpiScale();
                 int barZonePx = (int)Math.Ceiling((DockHeight + 16) * dpi);
 
                 var cur = System.Windows.Forms.Cursor.Position;
-                bool edgeTrigger = atBottom ? (cur.Y >= sh - 4) : (cur.Y <= 3);
-                bool insideBarBand = atBottom ? (cur.Y >= sh - barZonePx) : (cur.Y <= barZonePx);
+                bool inMonitorX = cur.X >= _barMonitor.BoundsPx.Left && cur.X <= _barMonitor.BoundsPx.Right;
+                bool edgeTrigger = inMonitorX && (atBottom ? (cur.Y >= _barMonitor.BoundsPx.Bottom - 4) : (cur.Y <= _barMonitor.BoundsPx.Top + 3));
+                bool insideBarBand = inMonitorX && (atBottom ? (cur.Y >= _barMonitor.BoundsPx.Bottom - barZonePx) : (cur.Y <= _barMonitor.BoundsPx.Top + barZonePx));
 
                 bool keepVisible = (_activeFlyout != null)
                     || _peekingTray
                     || edgeTrigger
                     || (!_dodgedHidden && insideBarBand)
-                    || !NativeMethods.IsWindowOverlappingBarEdge(hwnd, hudHwnd, atBottom, barZonePx);
+                    || !NativeMethods.IsWindowOverlappingBarEdge(hwnd, hudHwnd, atBottom, barZonePx, _barMonitor.BoundsPx);
 
                 if (keepVisible)
                 {
@@ -2943,7 +3406,7 @@ namespace AuraBar
                 else
                 {
                     int reservedPx = (int)Math.Ceiling((DockHeight + 10) * dpi);
-                    NativeMethods.RegisterAndReserveAppBar(hwnd, atBottom, reservedPx);
+                    NativeMethods.RegisterAndReserveAppBar(hwnd, atBottom, reservedPx, _barMonitor != null ? (System.Drawing.Rectangle?)_barMonitor.BoundsPx : null);
                 }
             }
             PositionBar();
@@ -2956,7 +3419,7 @@ namespace AuraBar
                 settle.Tick += (s, e) =>
                 {
                     settle.Stop();
-                    _lastNativeTrayPx = NativeMethods.GetVisibleNativeTaskbarBottomPx();
+                    _lastNativeTrayPx = NativeMethods.GetVisibleNativeTaskbarBottomPx(_barMonitor != null ? (System.Drawing.Rectangle?)_barMonitor.BoundsPx : null);
                     PositionBar();
                     UpdateFrostClip(true);
                     if (_desktopWidget != null) _desktopWidget.ApplyTheme(_theme);
@@ -3050,9 +3513,23 @@ namespace AuraBar
             try { _metricsTimer.Stop(); } catch { }
             try { _eqTimer.Stop(); } catch { }
             try { if (_dodgeTimer != null) _dodgeTimer.Stop(); } catch { }
+            try { if (_winEventCoalesce != null) _winEventCoalesce.Stop(); } catch { }
+            try
+            {
+                for (int i = 0; i < _winEventHooks.Count; i++)
+                    NativeMethods.UnhookWinEvent(_winEventHooks[i]);
+                _winEventHooks.Clear();
+            }
+            catch { }
             try { if (_updateRecurringTimer != null) _updateRecurringTimer.Stop(); } catch { }
             try { if (_hoverPreview != null) _hoverPreview.Close(); } catch { }
             try { if (_livePreview != null) _livePreview.Close(); } catch { }
+            try
+            {
+                for (int i = 0; i < _secondaryBars.Count; i++) _secondaryBars[i].Cleanup();
+                _secondaryBars.Clear();
+            }
+            catch { }
             try { LiquidGlassRenderer.ReleaseWallpaperCache(); } catch { }
             try { if (_desktopWidget != null) { _desktopWidget.Close(); _desktopWidget = null; } } catch { }
             try

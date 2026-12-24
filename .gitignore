@@ -1,6 +1,7 @@
 dist/
 release/
 wallpapers/
+tests/*.exe
 *.tmp
 *.log
 *.pdb

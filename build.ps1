@@ -22,7 +22,9 @@ foreach ($procName in @("ZarkaShell", "AuraBar")) {
 
 $sources = @(
     (Join-Path $projDir "src\Config.cs"),
+    (Join-Path $projDir "src\ClipboardManager.cs"),
     (Join-Path $projDir "src\NativeMethods.cs"),
+    (Join-Path $projDir "src\MonitorManager.cs"),
     (Join-Path $projDir "src\LiquidGlassRenderer.cs"),
     (Join-Path $projDir "src\WallpaperStudio.cs"),
     (Join-Path $projDir "src\AppUpdater.cs"),
@@ -35,6 +37,7 @@ $sources = @(
     (Join-Path $projDir "src\DesktopWidget.cs"),
     (Join-Path $projDir "src\ExtraFlyouts.cs"),
     (Join-Path $projDir "src\CommandPalette.cs"),
+    (Join-Path $projDir "src\SecondaryBarWindow.cs"),
     (Join-Path $projDir "src\MainBarWindow.cs"),
     (Join-Path $projDir "src\Program.cs")
 )
@@ -56,6 +59,7 @@ $args = @(
     "/r:$fw\System.Windows.Forms.dll",
     "/r:$fw\System.Management.dll",
     "/r:$fw\System.Web.Extensions.dll",
+    "/r:$fw\System.Security.dll",
     "/r:$fw\System.IO.Compression.dll",
     "/r:$fw\System.IO.Compression.FileSystem.dll",
     "/r:$fw\System.Runtime.WindowsRuntime.dll",

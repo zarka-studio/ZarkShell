@@ -108,7 +108,7 @@ namespace AuraBar
             }
             _activeHudFlyout = flyout;
             flyout.Closed += (s, e) => { if (_activeHudFlyout == flyout) _activeHudFlyout = null; };
-            flyout.ShowNearPoint(left, top);
+            flyout.ShowNearPoint(left, top, _targetMonitor);
         }
 
         private void FocusInputBox(TextBox tb)
@@ -131,9 +131,17 @@ namespace AuraBar
         private bool _paintedLoadedWeather = false;
         private bool _paintedLoadedPrayer = false;
         private IntPtr _ownerBarHwnd = IntPtr.Zero;
+        private DisplayScreenInfo _barMonitor;
+        private DisplayScreenInfo _targetMonitor;
+        private double _relLeftDip;
+        private double _relTopDip;
         private int _volPollTick = 0;
 
-        public void SetOwnerBarHwnd(IntPtr hwnd) { _ownerBarHwnd = hwnd; }
+        public void SetOwnerBarHwnd(IntPtr hwnd, DisplayScreenInfo barMonitor = null)
+        {
+            _ownerBarHwnd = hwnd;
+            _barMonitor = barMonitor;
+        }
 
         private Border _hitRoot;
         private Border _peekPill;
@@ -204,7 +212,7 @@ namespace AuraBar
         private TextBlock _planFocusBigTb, _planFocusSubTb, _planFocusPlayGlyph, _planSessionTb;
 
         // Page 2 (System) live controls
-        private TextBlock _sysCpuValTb, _sysCpuModelTb;
+        private TextBlock _sysCpuValTb, _sysCpuModelTb, _sysCpuTempTb, _sysGpuValTb, _sysGpuModelTb;
         private Polyline _sysCpuLine;
         private Polygon _sysCpuArea;
         private TextBlock _sysRamValTb, _sysUptimeTb;
@@ -216,11 +224,58 @@ namespace AuraBar
         private TextBlock _sysBatValTb, _sysBatSubTb, _sysScreenTimeTb;
 
         private DispatcherTimer _timer;
+        private bool _placingHud;
+        private readonly CultureInfo _idCulture = CultureInfo.GetCultureInfo("id-ID");
+        private string _lastHourStr = "";
+        private string _lastMinStr = "";
+        private string _lastDateStr = "";
+        private string _lastStatusStripStr = "";
         private const double DeckRailWidth = 84;
         private const double DeckRailGap = 16;
+
+        private void GetSafeDesktopZoneDip(DisplayScreenInfo mon, out double safeLeft, out double safeTop, out double safeWidth, out double safeHeight)
+        {
+            if (mon == null) mon = MonitorManager.ResolveHudTarget(_cfg, _barMonitor);
+            double sw = mon != null ? mon.WidthDip : SystemParameters.PrimaryScreenWidth;
+            double sh = mon != null ? mon.HeightDip : SystemParameters.PrimaryScreenHeight;
+            double dpi = (mon != null && mon.DpiScale > 0) ? mon.DpiScale : 1.0;
+
+            double trayLeft = 0, trayTop = 0, trayRight = 0, trayBottom = 0;
+            if (mon != null && (_cfg == null || !_cfg.HideNativeTaskbar))
+            {
+                trayLeft = Math.Max(0, (mon.WorkingAreaPx.Left - mon.BoundsPx.Left) / dpi);
+                trayTop = Math.Max(0, (mon.WorkingAreaPx.Top - mon.BoundsPx.Top) / dpi);
+                trayRight = Math.Max(0, (mon.BoundsPx.Right - mon.WorkingAreaPx.Right) / dpi);
+                trayBottom = Math.Max(0, (mon.BoundsPx.Bottom - mon.WorkingAreaPx.Bottom) / dpi);
+            }
+
+            string barPos = _cfg != null ? _cfg.Position : "Bottom";
+            double barTopReserve = (barPos == "Top") ? 76.0 : 18.0;
+            double barBottomReserve = (barPos != "Top") ? 74.0 : 18.0;
+
+            safeLeft = trayLeft;
+            safeTop = trayTop + barTopReserve;
+            double safeRight = sw - trayRight;
+            double safeBottom = sh - trayBottom - barBottomReserve;
+            safeWidth = Math.Max(460.0, safeRight - safeLeft);
+            safeHeight = Math.Max(280.0, safeBottom - safeTop);
+        }
+
         private double MainStageHeight
         {
-            get { return Math.Round(Math.Min(422.0, Math.Max(300.0, SystemParameters.PrimaryScreenHeight - 230.0))); }
+            get
+            {
+                var mon = _targetMonitor ?? MonitorManager.ResolveHudTarget(_cfg, _barMonitor);
+                double safeLeft, safeTop, safeW, safeH;
+                GetSafeDesktopZoneDip(mon, out safeLeft, out safeTop, out safeW, out safeH);
+
+                bool hasShelf = _cfg == null || _cfg.ShowHudShortcutsShelf;
+                double shelfReserve = hasShelf ? (ShortcutShelfHeight + 10.0) : 0.0;
+                double dotsReserve = hasShelf ? 42.0 : 34.0;
+                double ideal = Math.Round(Math.Min(432.0, Math.Max(220.0, safeH * 0.67)));
+                double maxFit = Math.Max(210.0, Math.Round(safeH - dotsReserve - shelfReserve - 24.0));
+                return Math.Min(ideal, maxFit);
+            }
         }
         private const double ShortcutShelfHeight = 94;
 
@@ -264,6 +319,7 @@ namespace AuraBar
             Width = ComputeDashboardWidth();
             Background = Brushes.Transparent;
             FontFamily = UiHelpers.UiFont;
+            _activePage = Math.Max(0, Math.Min(2, _cfg != null ? _cfg.DefaultHudPage : 0));
 
             PlaceInitial();
             AnalyzeSurface();
@@ -287,10 +343,15 @@ namespace AuraBar
                     {
                         const int WM_SYSCOMMAND = 0x0112;
                         const int SC_MINIMIZE = 0xF020;
+                        const int WM_DPICHANGED = 0x02E0;
                         if (msg == WM_SYSCOMMAND && ((wParam.ToInt64() & 0xFFF0) == SC_MINIMIZE))
                         {
                             handled = true;
                             return IntPtr.Zero;
+                        }
+                        if (msg == WM_DPICHANGED)
+                        {
+                            Dispatcher.BeginInvoke(new Action(() => ApplyTheme(_theme)));
                         }
                         return IntPtr.Zero;
                     });
@@ -300,8 +361,14 @@ namespace AuraBar
             {
                 if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             };
+            SizeChanged += (s, e) =>
+            {
+                if (IsLoaded && !_placingHud && Math.Abs(e.NewSize.Height - e.PreviousSize.Height) > 2.0)
+                    PlaceInitial();
+            };
             Loaded += (s, e) =>
             {
+                PlaceInitial();
                 NativeMethods.AttachToDesktopLayer(new WindowInteropHelper(this).Handle);
                 Tick(true);
                 RefreshMediaAsync();
@@ -324,34 +391,37 @@ namespace AuraBar
             Tick(true);
         }
 
-        private static double ComputeDashboardWidth()
+        private double ComputeDashboardWidth()
         {
-            double sw = SystemParameters.PrimaryScreenWidth;
-            return Math.Round(Math.Min(1220, Math.Max(680, sw - 48)));
+            var mon = _targetMonitor ?? MonitorManager.ResolveHudTarget(_cfg, _barMonitor);
+            double safeLeft, safeTop, safeW, safeH;
+            GetSafeDesktopZoneDip(mon, out safeLeft, out safeTop, out safeW, out safeH);
+            double minW = Math.Min(560.0, Math.Max(420.0, safeW - 24.0));
+            double target = Math.Round(safeW * 0.90);
+            return Math.Round(Math.Min(Math.Min(1360.0, safeW - 32.0), Math.Max(minW, target)));
         }
 
         private double MainStageWidth
         {
-            get { return Math.Max(540, Width - DeckRailWidth - DeckRailGap - 14); }
+            get
+            {
+                bool hasRail = _cfg == null || _cfg.ShowHudDeckRail;
+                double railReserve = hasRail ? (DeckRailWidth + DeckRailGap) : 0;
+                return Math.Max(460, Width - railReserve - 14);
+            }
         }
 
         private double GetDpiScale()
         {
-            try
-            {
-                var src = PresentationSource.FromVisual(this);
-                if (src != null && src.CompositionTarget != null)
-                    return src.CompositionTarget.TransformToDevice.M11;
-            }
-            catch { }
-            return 1.0;
+            return MonitorManager.GetWindowDpiScale(this, _targetMonitor);
         }
 
         private void AnalyzeSurface()
         {
-            double dpi = GetDpiScale();
+            var mon = _targetMonitor ?? MonitorManager.ResolveHudTarget(_cfg, _barMonitor);
+            double dpi = mon != null ? mon.DpiScale : GetDpiScale();
             double hEst = ActualHeight > 180 ? ActualHeight : 520;
-            _surface = LiquidGlassRenderer.AnalyzeRegion(Left, Top, Width, hEst, dpi, dpi);
+            _surface = LiquidGlassRenderer.AnalyzeRegion(_relLeftDip, _relTopDip, Width, hEst, dpi, dpi, mon != null ? (System.Drawing.Rectangle?)mon.BoundsPx : null);
 
             double hudOp = Math.Max(5, Math.Min(95, _cfg.HudOpacityPercent)) / 100.0;
             bool lowOp = hudOp < 0.45;
@@ -532,6 +602,8 @@ namespace AuraBar
         {
             _theme = theme;
             _planAgendaSig = "";
+            _lastHourStr = ""; _lastMinStr = ""; _lastDateStr = ""; _lastStatusStripStr = "";
+            _targetMonitor = MonitorManager.ResolveHudTarget(_cfg, _barMonitor);
             Width = ComputeDashboardWidth();
             PlaceInitial();
             AnalyzeSurface();
@@ -551,25 +623,47 @@ namespace AuraBar
 
         private void PlaceInitial()
         {
-            double sw = SystemParameters.PrimaryScreenWidth;
-            double sh = SystemParameters.PrimaryScreenHeight;
-            Width = ComputeDashboardWidth();
+            if (_placingHud) return;
+            _placingHud = true;
+            try
+            {
+                _targetMonitor = MonitorManager.ResolveHudTarget(_cfg, _barMonitor);
+                double sw = _targetMonitor.WidthDip;
+                double sh = _targetMonitor.HeightDip;
+                double dpi = _targetMonitor.DpiScale > 0 ? _targetMonitor.DpiScale : 1.0;
 
-            double left = Math.Round((sw - Width) / 2.0);
-            // Golden vertical balance respecting both AuraBar and native Windows taskbar when visible
-            double dpi = GetDpiScale();
-            double trayDip = (!_cfg.HideNativeTaskbar) ? Math.Ceiling(NativeMethods.GetVisibleNativeTaskbarBottomPx() / (dpi > 0 ? dpi : 1.0)) : 0;
-            double bottomReserve = (_cfg.Position == "Bottom") ? (66 + trayDip) : (18 + trayDip);
-            double availH = sh - bottomReserve;
-            double estTotalH = MainStageHeight + 36 + ShortcutShelfHeight + 10;
-            double top = (_cfg.Position == "Top") ? 72 : Math.Round(Math.Max(14, (availH - estTotalH) * 0.50));
+                double safeLeft, safeTop, safeW, safeH;
+                GetSafeDesktopZoneDip(_targetMonitor, out safeLeft, out safeTop, out safeW, out safeH);
 
-            Left = Math.Max(12, Math.Min(sw - Width - 12, left));
-            Top = Math.Max(14, Math.Min(sh - 340, top));
+                double desiredW = ComputeDashboardWidth();
+                if (Math.Abs(Width - desiredW) > 1.0) Width = desiredW;
+
+                double shelfH = (_cfg.ShowHudShortcutsShelf) ? (ShortcutShelfHeight + 10.0) : 0.0;
+                double estTotalH = MainStageHeight + (_cfg.ShowHudShortcutsShelf ? 42.0 : 34.0) + shelfH;
+                double totalH = (ActualHeight > 60.0 && ActualHeight < sh) ? ActualHeight : estTotalH;
+
+                double left = safeLeft + Math.Round((safeW - Width) / 2.0);
+                double top = safeTop + Math.Round(Math.Max(6.0, (safeH - totalH) * 0.50));
+
+                double maxLeft = Math.Max(safeLeft + 12.0, safeLeft + safeW - Width - 12.0);
+                double maxTop = Math.Max(safeTop, safeTop + safeH - totalH);
+
+                _relLeftDip = Math.Max(safeLeft + 12.0, Math.Min(maxLeft, left));
+                _relTopDip = Math.Max(safeTop, Math.Min(maxTop, top));
+
+                int physLeft = _targetMonitor.BoundsPx.Left + (int)Math.Round(_relLeftDip * dpi);
+                int physTop = _targetMonitor.BoundsPx.Top + (int)Math.Round(_relTopDip * dpi);
+                MonitorManager.MoveWindowPhysical(this, physLeft, physTop);
+            }
+            finally
+            {
+                _placingHud = false;
+            }
         }
 
         private Border CreatePhoneBoxCard(UIElement child, Action onClick = null, string tooltip = null, Thickness? padding = null, double radius = 22, Brush customBg = null)
         {
+            var hoverScale = new ScaleTransform(1.0, 1.0);
             var card = new Border
             {
                 Background = customBg ?? _cardBg,
@@ -578,6 +672,8 @@ namespace AuraBar
                 CornerRadius = new CornerRadius(radius),
                 Padding = padding ?? new Thickness(18, 16, 18, 16),
                 Effect = _cardShadow,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = hoverScale,
                 Child = child
             };
             if (customBg == null) _hudSurfaceCards.Add(card);
@@ -585,8 +681,20 @@ namespace AuraBar
             if (onClick != null)
             {
                 card.Cursor = Cursors.Hand;
-                card.MouseEnter += (s, e) => card.BorderBrush = _cardHoverBorder;
-                card.MouseLeave += (s, e) => card.BorderBrush = _cardBorder;
+                card.MouseEnter += (s, e) =>
+                {
+                    card.BorderBrush = _cardHoverBorder;
+                    var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                    hoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.012, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease });
+                    hoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.012, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease });
+                };
+                card.MouseLeave += (s, e) =>
+                {
+                    card.BorderBrush = _cardBorder;
+                    var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                    hoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+                    hoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+                };
                 card.MouseLeftButtonDown += (s, e) => e.Handled = true;
                 card.MouseLeftButtonUp += (s, e) => { e.Handled = true; onClick(); };
             }
@@ -597,26 +705,37 @@ namespace AuraBar
         {
             _hudSurfaceCards.Clear();
             _peekingWallpaper = false;
-            var outer = new StackPanel { Margin = new Thickness(6, 4, 6, 4) };
+            var outer = new StackPanel { Margin = new Thickness(8, 6, 8, 6) };
 
-            // Upper Split: [ Wide PhoneBox 3-Page Stage ] + [ Right Vertical Control Deck Rail ]
+            // Upper Split: [ Wide PhoneBox 3-Page Stage ] + [ Optional Right Vertical Control Deck Rail ]
+            bool showRail = _cfg.ShowHudDeckRail;
             var splitGrid = new Grid { Height = MainStageHeight };
             splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(DeckRailGap) });
-            splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(DeckRailWidth) });
+            if (showRail)
+            {
+                splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(DeckRailGap) });
+                splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(DeckRailWidth) });
+            }
 
             _pageHost = new Grid { Height = MainStageHeight };
             Grid.SetColumn(_pageHost, 0);
             splitGrid.Children.Add(_pageHost);
 
-            _deckRailGrid = BuildControlDeckRail();
-            Grid.SetColumn(_deckRailGrid, 2);
-            splitGrid.Children.Add(_deckRailGrid);
+            if (showRail)
+            {
+                _deckRailGrid = BuildControlDeckRail();
+                Grid.SetColumn(_deckRailGrid, 2);
+                splitGrid.Children.Add(_deckRailGrid);
+            }
+            else
+            {
+                _deckRailGrid = null;
+            }
 
             outer.Children.Add(splitGrid);
 
             // PhoneBox-style page indicator dots + subtle labels (centered right under the main stage)
-            var dotsWrap = new Grid { Margin = new Thickness(0, 12, DeckRailWidth + DeckRailGap, 12) };
+            var dotsWrap = new Grid { Margin = new Thickness(0, 12, showRail ? (DeckRailWidth + DeckRailGap) : 0, _cfg.ShowHudShortcutsShelf ? 12 : 4) };
             _dotsPanel = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -631,9 +750,16 @@ namespace AuraBar
             dotsWrap.Children.Add(_dotsPanel);
             outer.Children.Add(dotsWrap);
 
-            // Bottom Horizontal Desktop Shortcuts Glass Shelf (right below Dashboard, right above AuraBar!)
-            _shortcutsCard = BuildDesktopShortcutsShelf();
-            outer.Children.Add(_shortcutsCard);
+            // Bottom Horizontal Desktop Shortcuts Glass Shelf (optional via ShowHudShortcutsShelf)
+            if (_cfg.ShowHudShortcutsShelf)
+            {
+                _shortcutsCard = BuildDesktopShortcutsShelf();
+                outer.Children.Add(_shortcutsCard);
+            }
+            else
+            {
+                _shortcutsCard = null;
+            }
 
             _hitRoot = new Border
             {
@@ -1256,6 +1382,59 @@ namespace AuraBar
             RenderPageDots();
         }
 
+        public static void ApplyHudPresetToConfig(AppConfig cfg, string preset)
+        {
+            if (cfg == null) return;
+            string p = ConfigManager.NormalizeHudLayoutPreset(preset);
+            cfg.HudLayoutPreset = p;
+            if (p == "Minimal")
+            {
+                cfg.ShowHudWeather = true;
+                cfg.ShowHudMedia = false;
+                cfg.ShowHudStats = false;
+                cfg.ShowHudAgenda = false;
+                cfg.ShowHudShortcutsShelf = true;
+                cfg.ShowHudDeckRail = false;
+                cfg.DefaultHudPage = 0;
+            }
+            else if (p == "Work")
+            {
+                cfg.ShowHudWeather = true;
+                cfg.ShowHudMedia = true;
+                cfg.ShowHudStats = true;
+                cfg.ShowHudAgenda = true;
+                cfg.ShowHudShortcutsShelf = true;
+                cfg.ShowHudDeckRail = true;
+                cfg.DefaultHudPage = 1;
+            }
+            else if (p == "System")
+            {
+                cfg.ShowHudWeather = true;
+                cfg.ShowHudMedia = false;
+                cfg.ShowHudStats = true;
+                cfg.ShowHudAgenda = false;
+                cfg.ShowHudShortcutsShelf = false;
+                cfg.ShowHudDeckRail = true;
+                cfg.DefaultHudPage = 2;
+            }
+            else
+            {
+                cfg.ShowHudWeather = true;
+                cfg.ShowHudMedia = true;
+                cfg.ShowHudStats = true;
+                cfg.ShowHudAgenda = true;
+                cfg.ShowHudShortcutsShelf = true;
+                cfg.ShowHudDeckRail = true;
+                cfg.DefaultHudPage = 0;
+            }
+        }
+
+        public void SetActivePageExternal(int pageIndex)
+        {
+            if (pageIndex >= 0 && pageIndex <= 2 && _activePage != pageIndex)
+                SwitchPage(pageIndex);
+        }
+
         private void SwitchPage(int pageIndex)
         {
             if (_peekingWallpaper) SetWallpaperPeek(false);
@@ -1269,13 +1448,13 @@ namespace AuraBar
 
             if (_pageHost != null)
             {
-                var tt = new TranslateTransform(dir * 26, 0);
+                var tt = new TranslateTransform(dir * 24, 0);
                 _pageHost.RenderTransform = tt;
-                _pageHost.Opacity = 0.35;
-                var dur = TimeSpan.FromMilliseconds(175);
+                _pageHost.Opacity = 0.0;
+                var dur = TimeSpan.FromMilliseconds(200);
                 var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-                tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(dir * 26, 0, dur) { EasingFunction = ease });
-                _pageHost.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.35, 1.0, dur) { EasingFunction = ease });
+                tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(dir * 24, 0, dur) { EasingFunction = ease });
+                _pageHost.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = ease });
             }
         }
 
@@ -1366,6 +1545,71 @@ namespace AuraBar
             peekPill.MouseLeftButtonUp += (s, e) => { e.Handled = true; SetWallpaperPeek(!_peekingWallpaper); };
             _peekPill = peekPill;
             _dotsPanel.Children.Add(peekPill);
+
+            // Smart Desktop 1-Click Preset & Widget Customizer Pill
+            var layoutRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var layoutGlyph = UiHelpers.CreateGlyph("\uE8A9", 11.0, _inkMuted);
+            layoutGlyph.VerticalAlignment = VerticalAlignment.Center;
+            layoutRow.Children.Add(layoutGlyph);
+            var layoutLbl = new TextBlock
+            {
+                Text = "Atur HUD",
+                FontSize = 10,
+                Foreground = _inkMuted,
+                Margin = new Thickness(4.5, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            layoutRow.Children.Add(layoutLbl);
+            var layoutPill = new Border
+            {
+                Background = Brushes.Transparent,
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 2.5, 8, 2.5),
+                Margin = new Thickness(2, 0, 2, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "Kustomisasi tata letak Smart Desktop (Lengkap / Minimal / Kerja / Monitor)",
+                Child = layoutRow
+            };
+            layoutPill.MouseEnter += (s, e) => { layoutPill.Background = _trackBg; layoutGlyph.Foreground = _inkPrimary; layoutLbl.Foreground = _inkPrimary; };
+            layoutPill.MouseLeave += (s, e) => { layoutPill.Background = Brushes.Transparent; layoutGlyph.Foreground = _inkMuted; layoutLbl.Foreground = _inkMuted; };
+            layoutPill.MouseLeftButtonDown += (s, e) => e.Handled = true;
+            layoutPill.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                Action<string, int> pickPreset = (presetId, targetPage) =>
+                {
+                    ApplyHudPresetToConfig(_cfg, presetId);
+                    ConfigManager.Save(_cfg);
+                    _activePage = targetPage;
+                    ApplyTheme(_theme);
+                };
+                var items = new List<GlassMenuItem>
+                {
+                    new GlassMenuItem { Glyph = "\uE80F", Label = "Mode Lengkap (Standard)", OnClick = () => pickPreset("Standard", 0) },
+                    new GlassMenuItem { Glyph = "\uE740", Label = "Mode Minimalis (Wallpaper Lega)", OnClick = () => pickPreset("Minimal", 0) },
+                    new GlassMenuItem { Glyph = "\uE73A", Label = "Mode Fokus Kerja (Planner)", OnClick = () => pickPreset("Work", 1) },
+                    new GlassMenuItem { Glyph = "\uE9D9", Label = "Mode Monitor Performa", OnClick = () => pickPreset("System", 2) },
+                    new GlassMenuItem
+                    {
+                        Glyph = "\uE71D",
+                        Label = _cfg.ShowHudDeckRail ? "Sembunyikan Control Deck" : "Tampilkan Control Deck",
+                        OnClick = () => { _cfg.ShowHudDeckRail = !_cfg.ShowHudDeckRail; ConfigManager.Save(_cfg); ApplyTheme(_theme); }
+                    },
+                    new GlassMenuItem
+                    {
+                        Glyph = "\uE8FD",
+                        Label = _cfg.ShowHudShortcutsShelf ? "Sembunyikan Rak Shortcuts" : "Tampilkan Rak Shortcuts",
+                        OnClick = () => { _cfg.ShowHudShortcutsShelf = !_cfg.ShowHudShortcutsShelf; ConfigManager.Save(_cfg); ApplyTheme(_theme); }
+                    }
+                };
+                var menu = new DarkGlassMenuFlyout(_theme, "Smart Desktop (" + ConfigManager.NormalizeHudLayoutPreset(_cfg.HudLayoutPreset) + ")", items);
+                double dpi = GetDpiScale();
+                if (dpi <= 0) dpi = 1.0;
+                var pt = layoutPill.PointToScreen(new Point(0, 0));
+                double estH = Math.Min(380, 52 + items.Count * 36);
+                OpenHudFlyout(menu, (pt.X / dpi) - 30, (pt.Y / dpi) - estH - 8);
+            };
+            _dotsPanel.Children.Add(layoutPill);
         }
 
         private void RenderActivePage()
@@ -1386,12 +1630,21 @@ namespace AuraBar
         {
             _lastCompactDiskSig = "";
             _lastWeatherIconSig = "";
+            _lastHourStr = ""; _lastMinStr = ""; _lastDateStr = ""; _lastStatusStripStr = "";
+            double hScale = Math.Max(0.72, Math.Min(1.06, MainStageHeight / 405.0));
+            double sparkRowH = Math.Round(148 * hScale);
+            double clockPx = Math.Round(102 * hScale);
+            double colonPx = Math.Round(90 * hScale);
+            double secPx = Math.Round(23 * hScale);
+            double datePx = Math.Round(22 * hScale);
+            double coverPx = Math.Round(82 * hScale);
+
             var g = new Grid { Height = MainStageHeight };
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             if (_cfg.ShowHudStats)
             {
-                g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(16) });
-                g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(148) });
+                g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Math.Round(16 * hScale)) });
+                g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(sparkRowH) });
             }
 
             // Upper 2-column Hero row
@@ -1453,10 +1706,10 @@ namespace AuraBar
             clockRow.MouseLeftButtonUp += (s, e) => { if (_onOpenCalendar != null) { e.Handled = true; _onOpenCalendar(); } };
 
             var clockFont = new FontFamily("Segoe UI Variable Display, Segoe UI Light, Segoe UI");
-            _hourTb = new TextBlock { Text = "08", FontFamily = clockFont, FontSize = 102, FontWeight = FontWeights.Light, Foreground = _inkPrimary, LineHeight = 102 };
-            _colonTb = new TextBlock { Text = ":", FontFamily = clockFont, FontSize = 90, FontWeight = FontWeights.Light, Foreground = _inkDim, Margin = new Thickness(4, -5, 4, 0), VerticalAlignment = VerticalAlignment.Center };
-            _minTb = new TextBlock { Text = "26", FontFamily = clockFont, FontSize = 102, FontWeight = FontWeights.Light, Foreground = _inkPrimary, LineHeight = 102 };
-            _secTb = new TextBlock { Text = "00", FontFamily = UiHelpers.UiFont, FontSize = 23, FontWeight = FontWeights.Normal, Foreground = _inkMuted, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, 16, 0, 0) };
+            _hourTb = new TextBlock { Text = "08", FontFamily = clockFont, FontSize = clockPx, FontWeight = FontWeights.Light, Foreground = _inkPrimary, LineHeight = clockPx };
+            _colonTb = new TextBlock { Text = ":", FontFamily = clockFont, FontSize = colonPx, FontWeight = FontWeights.Light, Foreground = _inkDim, Margin = new Thickness(4, -5, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+            _minTb = new TextBlock { Text = "26", FontFamily = clockFont, FontSize = clockPx, FontWeight = FontWeights.Light, Foreground = _inkPrimary, LineHeight = clockPx };
+            _secTb = new TextBlock { Text = "00", FontFamily = UiHelpers.UiFont, FontSize = secPx, FontWeight = FontWeights.Normal, Foreground = _inkMuted, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, Math.Round(16 * hScale), 0, 0) };
             clockRow.Children.Add(_hourTb);
             clockRow.Children.Add(_colonTb);
             clockRow.Children.Add(_minTb);
@@ -1467,10 +1720,10 @@ namespace AuraBar
             {
                 Text = "Minggu, 13 Desember",
                 FontFamily = UiHelpers.UiFont,
-                FontSize = 22,
+                FontSize = datePx,
                 FontWeight = FontWeights.Normal,
                 Foreground = _inkSecondary,
-                Margin = new Thickness(4, 6, 0, 18)
+                Margin = new Thickness(4, Math.Round(6 * hScale), 0, Math.Round(16 * hScale))
             };
             leftHero.Children.Add(_dateTb);
 
@@ -1520,32 +1773,32 @@ namespace AuraBar
             // --- RIGHT HERO: Enlarged PhoneBox Media + Volume Card ---
             var mediaBody = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 
-            var mTop = new DockPanel { Margin = new Thickness(0, 0, 0, 18) };
-            var coverHost = new Grid { Width = 82, Height = 82, Margin = new Thickness(0, 0, 16, 0), Cursor = Cursors.Hand, ToolTip = "Klik untuk fokus ke aplikasi pemutar musik" };
+            var mTop = new DockPanel { Margin = new Thickness(0, 0, 0, Math.Round(16 * hScale)) };
+            var coverHost = new Grid { Width = coverPx, Height = coverPx, Margin = new Thickness(0, 0, 16, 0), Cursor = Cursors.Hand, ToolTip = "Klik untuk fokus ke aplikasi pemutar musik" };
             coverHost.MouseLeftButtonDown += (s, e) => e.Handled = true;
             coverHost.MouseLeftButtonUp += (s, e) => { e.Handled = true; FocusActiveMediaWindow(); };
             var badgeGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
             badgeGrad.GradientStops.Add(new GradientStop(Color.FromRgb(236, 72, 153), 0.0));
             badgeGrad.GradientStops.Add(new GradientStop(Color.FromRgb(99, 102, 241), 1.0));
             badgeGrad.Freeze();
-            _mediaBadgeGlyph = UiHelpers.CreateGlyph("\uE8D6", 31, Brushes.White);
+            _mediaBadgeGlyph = UiHelpers.CreateGlyph("\uE8D6", Math.Round(31 * hScale), Brushes.White);
             _mediaBadgeGlyph.HorizontalAlignment = HorizontalAlignment.Center;
             _mediaFallbackBadge = new Border
             {
-                Width = 82,
-                Height = 82,
+                Width = coverPx,
+                Height = coverPx,
                 CornerRadius = new CornerRadius(16),
                 Background = badgeGrad,
                 Child = new Grid { Children = { _mediaBadgeGlyph } }
             };
-            _mediaArtImg = new Image { Width = 82, Height = 82, Stretch = Stretch.UniformToFill };
+            _mediaArtImg = new Image { Width = coverPx, Height = coverPx, Stretch = Stretch.UniformToFill };
             RenderOptions.SetBitmapScalingMode(_mediaArtImg, BitmapScalingMode.HighQuality);
             _mediaArtWrap = new Border
             {
-                Width = 82,
-                Height = 82,
+                Width = coverPx,
+                Height = coverPx,
                 CornerRadius = new CornerRadius(16),
-                Clip = new RectangleGeometry(new Rect(0, 0, 82, 82), 16, 16),
+                Clip = new RectangleGeometry(new Rect(0, 0, coverPx, coverPx), 16, 16),
                 Visibility = Visibility.Collapsed,
                 Child = _mediaArtImg
             };
@@ -1728,6 +1981,7 @@ namespace AuraBar
 
             _mediaPlayGlyph = UiHelpers.CreateGlyph("\uE768", 19, _surface.IsLightRegion ? Brushes.White : AuraTheme.BrushFromHex("#090B10"));
             _mediaPlayGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+            var bigPlayScale = new ScaleTransform(1.0, 1.0);
             var bigPlay = new Border
             {
                 Width = 52,
@@ -1737,10 +1991,24 @@ namespace AuraBar
                 Margin = new Thickness(14, 0, 14, 0),
                 Cursor = Cursors.Hand,
                 ToolTip = "Play / Pause",
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = bigPlayScale,
                 Child = new Grid { Children = { _mediaPlayGlyph } }
             };
-            bigPlay.MouseEnter += (s, e) => bigPlay.Opacity = 0.88;
-            bigPlay.MouseLeave += (s, e) => bigPlay.Opacity = 1.0;
+            bigPlay.MouseEnter += (s, e) =>
+            {
+                bigPlay.Opacity = 0.92;
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                bigPlayScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.06, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+                bigPlayScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.06, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+            };
+            bigPlay.MouseLeave += (s, e) =>
+            {
+                bigPlay.Opacity = 1.0;
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                bigPlayScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+                bigPlayScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+            };
             bigPlay.MouseLeftButtonDown += (s, e) => e.Handled = true;
             bigPlay.MouseLeftButtonUp += async (s, e) =>
             {
@@ -1911,7 +2179,7 @@ namespace AuraBar
                 _homeDiskPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 diskOuter.Children.Add(_homeDiskPanel);
 
-                var diskCard = CreatePhoneBoxCard(diskOuter, () => SwitchPage(1), "Klik untuk buka halaman Planner & Agenda", new Thickness(18, 16, 18, 14), 20);
+                var diskCard = CreatePhoneBoxCard(diskOuter, () => SwitchPage(2), "Klik untuk detail Penyimpanan & System", new Thickness(18, 16, 18, 14), 20);
                 Grid.SetColumn(diskCard, 6);
                 botGrid.Children.Add(diskCard);
 
@@ -2230,15 +2498,29 @@ namespace AuraBar
             var cpuG = new Grid();
             cpuG.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             cpuG.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            var cpuHdr = new StackPanel { Margin = new Thickness(22, 18, 22, 0) };
+            var cpuHdr = new StackPanel { Margin = new Thickness(22, 16, 22, 0) };
             var cpuTop = new DockPanel();
-            _sysCpuModelTb = new TextBlock { Text = _mon.CpuModelName, FontSize = 12, Foreground = _inkMuted, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 300 };
+            _sysCpuTempTb = new TextBlock { Text = "", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = BrAmber, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(_sysCpuTempTb, Dock.Right);
+            cpuTop.Children.Add(_sysCpuTempTb);
+            _sysCpuModelTb = new TextBlock { Text = _mon.CpuModelName, FontSize = 11.5, Foreground = _inkMuted, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 210, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(_sysCpuModelTb, Dock.Right);
             cpuTop.Children.Add(_sysCpuModelTb);
-            cpuTop.Children.Add(new TextBlock { Text = "PROCESSOR", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(ColTeal) });
+            cpuTop.Children.Add(new TextBlock { Text = "PROCESSOR & GPU", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(ColTeal), VerticalAlignment = VerticalAlignment.Center });
             cpuHdr.Children.Add(cpuTop);
-            _sysCpuValTb = new TextBlock { Text = "0%", FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"), FontSize = 40, FontWeight = FontWeights.SemiBold, Foreground = _inkPrimary, Margin = new Thickness(0, 4, 0, 0) };
-            cpuHdr.Children.Add(_sysCpuValTb);
+
+            var procRow = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+            var gpuStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+            _sysGpuValTb = new TextBlock { Text = "GPU --%", FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"), FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = BrSky, HorizontalAlignment = HorizontalAlignment.Right };
+            _sysGpuModelTb = new TextBlock { Text = _mon.GpuModelName ?? "GPU", FontSize = 10.5, Foreground = _inkMuted, MaxWidth = 175, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Right };
+            gpuStack.Children.Add(_sysGpuValTb);
+            gpuStack.Children.Add(_sysGpuModelTb);
+            DockPanel.SetDock(gpuStack, Dock.Right);
+            procRow.Children.Add(gpuStack);
+
+            _sysCpuValTb = new TextBlock { Text = "0%", FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"), FontSize = 38, FontWeight = FontWeights.SemiBold, Foreground = _inkPrimary };
+            procRow.Children.Add(_sysCpuValTb);
+            cpuHdr.Children.Add(procRow);
             Grid.SetRow(cpuHdr, 0);
             cpuG.Children.Add(cpuHdr);
 
@@ -2721,7 +3003,6 @@ namespace AuraBar
             if (_mon.PrayerTimes != null && _mon.PrayerTimes.Loaded) _paintedLoadedPrayer = true;
 
             var now = DateTime.Now;
-            var id = CultureInfo.GetCultureInfo("id-ID");
             var st = TimeSpan.FromSeconds(_cfg.ScreenTimeSeconds);
             string stStr = string.Format("{0}j {1:00}m", (int)st.TotalHours, st.Minutes);
             string batStr = _mon.HasBattery ? (_mon.BatteryPercent + "%" + (_mon.IsCharging ? " ⚡" : "")) : "AC";
@@ -2733,16 +3014,19 @@ namespace AuraBar
                     string nextP = (_cfg.ShowPrayerTimes && _mon.PrayerTimes != null && _mon.PrayerTimes.Loaded)
                         ? _mon.PrayerTimes.GetNextPrayerSummary()
                         : "";
-                    if (!string.IsNullOrEmpty(nextP))
-                        _statusStripTb.Text = string.Format("Baterai {0}  ·  {1}  ·  {2}", batStr, stStr, nextP);
-                    else
-                        _statusStripTb.Text = string.Format("{0}  ·  Baterai {1}  ·  Screen Time {2}", Environment.MachineName, batStr, stStr);
+                    string nextStatus = !string.IsNullOrEmpty(nextP)
+                        ? string.Format("Baterai {0}  ·  {1}  ·  {2}", batStr, stStr, nextP)
+                        : string.Format("{0}  ·  Baterai {1}  ·  Screen Time {2}", Environment.MachineName, batStr, stStr);
+                    if (nextStatus != _lastStatusStripStr) { _lastStatusStripStr = nextStatus; _statusStripTb.Text = nextStatus; }
                 }
 
-                if (_hourTb != null) _hourTb.Text = now.ToString("HH");
-                if (_minTb != null) _minTb.Text = now.ToString("mm");
+                string hStr = now.ToString("HH");
+                string mStr = now.ToString("mm");
+                string dStr = now.ToString("dddd, d MMMM", _idCulture);
+                if (_hourTb != null && hStr != _lastHourStr) { _lastHourStr = hStr; _hourTb.Text = hStr; }
+                if (_minTb != null && mStr != _lastMinStr) { _lastMinStr = mStr; _minTb.Text = mStr; }
                 if (_secTb != null) _secTb.Text = now.ToString("ss");
-                if (_dateTb != null) _dateTb.Text = now.ToString("dddd, d MMMM", id);
+                if (_dateTb != null && dStr != _lastDateStr) { _lastDateStr = dStr; _dateTb.Text = dStr; }
 
                 var w = _mon.Weather;
                 if (w != null && _weatherTempTb != null)
@@ -2763,7 +3047,9 @@ namespace AuraBar
                 if (_homeCpuValTb != null)
                 {
                     _homeCpuValTb.Text = string.Format("{0:0}%", _mon.CpuPercent);
-                    _homeCpuSubTb.Text = Environment.ProcessorCount + " Threads · Live";
+                    string gpuSnippet = _mon.HasGpuSensor ? string.Format(" · GPU {0:0}%", _mon.GpuPercent) : "";
+                    string tempSnippet = _mon.HasTempSensor ? string.Format(" · {0:0}°C", _mon.CpuTempC) : "";
+                    _homeCpuSubTb.Text = Environment.ProcessorCount + "T" + gpuSnippet + tempSnippet;
                     UpdateSparkline(_homeCpuLine, _homeCpuArea, _mon.CpuHistory, 100.0, cardW, 54);
                 }
                 if (_homeRamValTb != null)
@@ -2823,7 +3109,16 @@ namespace AuraBar
                 if (_sysCpuValTb != null)
                 {
                     _sysCpuValTb.Text = string.Format("{0:0}%", _mon.CpuPercent);
-                    UpdateSparkline(_sysCpuLine, _sysCpuArea, _mon.CpuHistory, 100.0, wideW, 130);
+                    if (_sysCpuTempTb != null)
+                    {
+                        _sysCpuTempTb.Text = _mon.HasTempSensor ? string.Format("{0:0.0}°C", _mon.CpuTempC) : "Suhu N/A";
+                        _sysCpuTempTb.Foreground = _mon.HasTempSensor && _mon.CpuTempC >= 80.0 ? BrDanger : (_mon.HasTempSensor ? BrAmber : _inkDim);
+                    }
+                    if (_sysGpuValTb != null)
+                    {
+                        _sysGpuValTb.Text = _mon.HasGpuSensor ? string.Format("GPU {0:0}%", _mon.GpuPercent) : "GPU N/A";
+                    }
+                    UpdateSparkline(_sysCpuLine, _sysCpuArea, _mon.CpuHistory, 100.0, wideW, 118);
                 }
                 if (_sysRamValTb != null && _sysRamFill != null)
                 {
@@ -2846,7 +3141,9 @@ namespace AuraBar
                 if (_sysBatValTb != null)
                 {
                     _sysBatValTb.Text = _mon.HasBattery ? (_mon.BatteryPercent + "%") : "AC";
-                    _sysBatSubTb.Text = _mon.HasBattery ? (_mon.IsCharging ? "Sedang Mengisi Daya ⚡" : "Mode Baterai") : "Daya Listrik Langsung";
+                    _sysBatSubTb.Text = !string.IsNullOrEmpty(_mon.BatteryRemainingText)
+                        ? _mon.BatteryRemainingText
+                        : (_mon.HasBattery ? (_mon.IsCharging ? "Sedang Mengisi Daya ⚡" : "Mode Baterai") : "Daya Listrik Langsung");
                     _sysScreenTimeTb.Text = "Screen Time Hari Ini: " + stStr + "  ·  " + (_mon.IsOnline ? "Terhubung Internet" : "Offline");
                 }
             }
@@ -2981,6 +3278,27 @@ namespace AuraBar
                 };
                 DockPanel.SetDock(ring, Dock.Left);
                 row.Children.Add(ring);
+
+                if (!string.IsNullOrEmpty(todo.DueTime))
+                {
+                    var dueBadge = new Border
+                    {
+                        Background = _accentSoft,
+                        CornerRadius = new CornerRadius(6),
+                        Padding = new Thickness(6, 1.5, 6, 1.5),
+                        Margin = new Thickness(8, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new TextBlock
+                        {
+                            Text = "⏰ " + todo.DueTime,
+                            FontSize = 11,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = _inkAccent
+                        }
+                    };
+                    DockPanel.SetDock(dueBadge, Dock.Right);
+                    row.Children.Add(dueBadge);
+                }
 
                 var lbl = new TextBlock
                 {

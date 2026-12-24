@@ -25,11 +25,16 @@ namespace AuraBar
         public string Text { get; set; }
         public bool Done { get; set; }
         public string DateKey { get; set; } // yyyy-MM-dd optional
+        public string DueTime { get; set; } // HH:mm optional reminder
+        public bool Notified { get; set; }
     }
 
     public class AppConfig
     {
         public string Position { get; set; }
+        public string BarMonitorMode { get; set; } // "All", "Primary", "FollowCursor", "Monitor:<DeviceName>"
+        public bool PerMonitorWindowFilter { get; set; }
+        public string HudMonitorTarget { get; set; } // "Primary", "FollowBar", "Monitor:<DeviceName>"
         public string Theme { get; set; }
         public string AccentName { get; set; }
         public string AccentHex { get; set; }
@@ -64,6 +69,10 @@ namespace AuraBar
         // Permanent Adaptive Wallpaper HUD settings
         public bool ShowDesktopWidget { get; set; }
         public bool DesktopWidgetLocked { get; set; }
+        public string HudLayoutPreset { get; set; } // "Standard", "Minimal", "Work", "System"
+        public bool ShowHudShortcutsShelf { get; set; }
+        public bool ShowHudDeckRail { get; set; }
+        public int DefaultHudPage { get; set; } // 0=Home, 1=Planner, 2=System
         public bool ShowHudWeather { get; set; }
         public bool ShowHudMedia { get; set; }
         public bool ShowHudStats { get; set; }
@@ -71,6 +80,14 @@ namespace AuraBar
         public bool ShowPrayerTimes { get; set; }
         public int DesktopWidgetLeft { get; set; }   // -1 = default corner
         public int DesktopWidgetTop { get; set; }
+
+        // Smart Automation settings
+        public bool AutoBatterySaver { get; set; }
+        public int BatterySaverThreshold { get; set; } // 10..50
+        public bool AutoGamingMode { get; set; }
+        public bool WorkScheduleEnabled { get; set; }
+        public int WorkStartHour { get; set; } // 0..23
+        public int WorkEndHour { get; set; }   // 0..23
 
         public bool MinimalBarMigrated { get; set; }
         public bool KeepAwake { get; set; }
@@ -86,6 +103,9 @@ namespace AuraBar
         public AppConfig()
         {
             Position = "Bottom";
+            BarMonitorMode = "All";
+            PerMonitorWindowFilter = false;
+            HudMonitorTarget = "Primary";
             Theme = "DarkGlass";
             AccentName = "Auto";
             AccentHex = "#DC4C3E";
@@ -120,6 +140,10 @@ namespace AuraBar
             // Permanent Adaptive Wallpaper HUD defaults
             ShowDesktopWidget = true;
             DesktopWidgetLocked = true;
+            HudLayoutPreset = "Standard";
+            ShowHudShortcutsShelf = true;
+            ShowHudDeckRail = true;
+            DefaultHudPage = 0;
             ShowHudWeather = true;
             ShowHudMedia = true;
             ShowHudStats = true;
@@ -127,6 +151,14 @@ namespace AuraBar
             ShowPrayerTimes = true;
             DesktopWidgetLeft = -1;
             DesktopWidgetTop = -1;
+
+            // Smart Automation defaults
+            AutoBatterySaver = true;
+            BatterySaverThreshold = 25;
+            AutoGamingMode = true;
+            WorkScheduleEnabled = false;
+            WorkStartHour = 9;
+            WorkEndHour = 17;
 
             MinimalBarMigrated = true;
             KeepAwake = false;
@@ -148,102 +180,28 @@ namespace AuraBar
         private static readonly string LegacyConfigPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AuraBar", "config.json");
         public static readonly string ConfigPath = Path.Combine(ConfigDir, "config.json");
+        public static readonly string LastGoodConfigPath = Path.Combine(ConfigDir, "config.lastgood.json");
 
         public static AppConfig Load()
         {
-            try
+            if (!File.Exists(ConfigPath) && File.Exists(LegacyConfigPath))
             {
-                if (!File.Exists(ConfigPath) && File.Exists(LegacyConfigPath))
-                {
-                    try { Directory.CreateDirectory(ConfigDir); File.Copy(LegacyConfigPath, ConfigPath, false); } catch { }
-                }
-                if (File.Exists(ConfigPath))
-                {
-                    string json = File.ReadAllText(ConfigPath, System.Text.Encoding.UTF8);
-                    var ser = new JavaScriptSerializer();
-                    var cfg = ser.Deserialize<AppConfig>(json);
-                    if (cfg != null)
-                    {
-                        if (cfg.PinnedApps == null) cfg.PinnedApps = new List<PinnedAppItem>();
-                        cfg.PinnedApps.RemoveAll(p => p == null || string.IsNullOrWhiteSpace(p.Path));
-                        if (cfg.PinnedApps.Count == 0) cfg.PinnedApps = GetDefaultPinnedApps();
-                        if (cfg.DesktopShortcuts == null || cfg.DesktopShortcuts.Count == 0) cfg.DesktopShortcuts = GetDefaultDeckShortcuts();
-                        bool healedGlyphs = SanitizeDeckShortcuts(cfg.DesktopShortcuts);
-                        if (cfg.Todos == null) cfg.Todos = new List<TodoItem>();
-                        cfg.Todos.RemoveAll(t => t == null || string.IsNullOrWhiteSpace(t.Text));
-                        if (string.IsNullOrEmpty(cfg.Position)) cfg.Position = "Bottom";
-                        if (string.IsNullOrEmpty(cfg.Theme)) cfg.Theme = "DarkGlass";
-                        if (string.IsNullOrEmpty(cfg.AccentHex)) { cfg.AccentName = "Auto"; cfg.AccentHex = "#DC4C3E"; }
-                        cfg.WallpaperFitMode = NormalizeWallpaperFitMode(cfg.WallpaperFitMode);
-                        if (!json.Contains("\"CornerRadiusPercent\"")) cfg.CornerRadiusPercent = 100;
-                        if (cfg.CornerRadiusPercent < 0) cfg.CornerRadiusPercent = 0;
-                        if (cfg.CornerRadiusPercent > 100) cfg.CornerRadiusPercent = 100;
-                        if (cfg.DockSizePercent < 70 || cfg.DockSizePercent > 115) cfg.DockSizePercent = 100;
-                        if (!json.Contains("\"OpacityPercent\"")) cfg.OpacityPercent = 44;
-                        if (cfg.OpacityPercent < 10) cfg.OpacityPercent = 10;
-                        if (cfg.OpacityPercent > 95) cfg.OpacityPercent = 95;
-                        if (!json.Contains("\"HudOpacityPercent\"")) cfg.HudOpacityPercent = 58;
-                        if (cfg.HudOpacityPercent < 5) cfg.HudOpacityPercent = 5;
-                        if (cfg.HudOpacityPercent > 95) cfg.HudOpacityPercent = 95;
-
-                        if (!json.Contains("AutoSyncWallpaperAccent")) cfg.AutoSyncWallpaperAccent = true;
-                        if (!json.Contains("AutoCheckUpdates")) cfg.AutoCheckUpdates = true;
-                        if (!json.Contains("EnableLiquidRefraction")) cfg.EnableLiquidRefraction = true;
-                        if (!json.Contains("EnableLivePreviews")) cfg.EnableLivePreviews = true;
-                        if (!json.Contains("ShowTaskView")) cfg.ShowTaskView = true;
-                        if (!json.Contains("ShowDesktopWidget")) { cfg.ShowDesktopWidget = true; cfg.DesktopWidgetLeft = -1; cfg.DesktopWidgetTop = -1; }
-                        if (!json.Contains("DesktopWidgetLocked")) cfg.DesktopWidgetLocked = true;
-                        if (!json.Contains("ShowHudWeather")) cfg.ShowHudWeather = true;
-                        if (!json.Contains("ShowHudMedia")) cfg.ShowHudMedia = true;
-                        if (!json.Contains("ShowHudStats")) cfg.ShowHudStats = true;
-                        if (!json.Contains("ShowHudAgenda")) cfg.ShowHudAgenda = true;
-                        if (!json.Contains("ShowPrayerTimes")) cfg.ShowPrayerTimes = true;
-
-                        // One-time migration from v5 cluttered bar -> v6 clean Monolith bar + Permanent Wallpaper HUD
-                        if (!json.Contains("MinimalBarMigrated") || !cfg.MinimalBarMigrated)
-                        {
-                            cfg.ShowWeather = false;
-                            cfg.ShowMedia = false;
-                            cfg.ShowStats = false;
-                            cfg.ShowSpeakers = false;
-                            cfg.ShowSearchPill = false;
-                            cfg.ShowClockSeconds = false;
-                            cfg.ShowDesktopWidget = true;
-                            cfg.DesktopWidgetLocked = true;
-                            cfg.ShowHudWeather = true;
-                            cfg.ShowHudMedia = true;
-                            cfg.ShowHudStats = true;
-                            cfg.ShowHudAgenda = true;
-                            cfg.AutoSyncWallpaperAccent = true;
-                            cfg.EnableLiquidRefraction = true;
-                            cfg.EnableLivePreviews = true;
-                            cfg.OpacityPercent = 44;
-                            cfg.DesktopWidgetLeft = 42;
-                            cfg.DesktopWidgetTop = 26;
-                            cfg.MinimalBarMigrated = true;
-                            Save(cfg);
-                        }
-
-                        if (cfg.RecentCommands == null) cfg.RecentCommands = new List<string>();
-                        string todayKey = DateTime.Today.ToString("yyyy-MM-dd");
-                        if (cfg.ScreenTimeDate != todayKey) { cfg.ScreenTimeDate = todayKey; cfg.ScreenTimeSeconds = 0; }
-                        if (healedGlyphs) Save(cfg);
-                        return cfg;
-                    }
-                }
+                try { Directory.CreateDirectory(ConfigDir); File.Copy(LegacyConfigPath, ConfigPath, false); } catch { }
             }
-            catch (Exception ex)
+
+            AppConfig parsed = TryLoadFromPath(ConfigPath, true);
+            if (parsed != null) return parsed;
+
+            // Automatic recovery from last verified good backup if config.json was corrupted
+            if (File.Exists(LastGoodConfigPath))
             {
-                Log.Error("ConfigManager.Load", ex);
-                try
+                AppConfig recovered = TryLoadFromPath(LastGoodConfigPath, false);
+                if (recovered != null)
                 {
-                    if (File.Exists(ConfigPath))
-                    {
-                        string bak = ConfigPath + ".bak_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
-                        File.Copy(ConfigPath, bak, true);
-                    }
+                    Log.Error("ConfigManager.Load", new InvalidOperationException("Recovered configuration from config.lastgood.json after corruption."));
+                    Save(recovered);
+                    return recovered;
                 }
-                catch { }
             }
 
             var fresh = new AppConfig();
@@ -255,6 +213,128 @@ namespace AuraBar
             };
             Save(fresh);
             return fresh;
+        }
+
+        private static AppConfig TryLoadFromPath(string path, bool backupOnCorrupt)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                string json = File.ReadAllText(path, System.Text.Encoding.UTF8);
+                var ser = new JavaScriptSerializer();
+                var cfg = ser.Deserialize<AppConfig>(json);
+                if (cfg != null)
+                {
+                    if (cfg.PinnedApps == null) cfg.PinnedApps = new List<PinnedAppItem>();
+                    int origPinCount = cfg.PinnedApps.Count;
+                    cfg.PinnedApps.RemoveAll(p =>
+                    {
+                        if (p == null || string.IsNullOrWhiteSpace(p.Path)) return true;
+                        string pp = p.Path.Trim();
+                        if (pp.StartsWith(@"\\") || pp.StartsWith("//") || pp.StartsWith(@"/\") || pp.StartsWith(@"\/") ||
+                            !Path.IsPathRooted(pp) || IsRiskyScriptFile(pp) || !File.Exists(pp))
+                            return true;
+                        if (IsRiskyScriptEngine(pp) && !string.IsNullOrWhiteSpace(p.Args))
+                            return true;
+                        return false;
+                    });
+                    if (cfg.PinnedApps.Count == 0) cfg.PinnedApps = GetDefaultPinnedApps();
+
+                    if (cfg.DesktopShortcuts == null) cfg.DesktopShortcuts = new List<DeckShortcutItem>();
+                    int origDeckCount = cfg.DesktopShortcuts.Count;
+                    cfg.DesktopShortcuts.RemoveAll(d => d == null || !IsSafeLocalOrWebTarget(d.Target));
+                    if (cfg.DesktopShortcuts.Count == 0) cfg.DesktopShortcuts = GetDefaultDeckShortcuts();
+                    bool healedGlyphs = SanitizeDeckShortcuts(cfg.DesktopShortcuts) || (cfg.PinnedApps.Count != origPinCount) || (cfg.DesktopShortcuts.Count != origDeckCount);
+                    if (cfg.Todos == null) cfg.Todos = new List<TodoItem>();
+                    cfg.Todos.RemoveAll(t => t == null || string.IsNullOrWhiteSpace(t.Text));
+                    if (string.IsNullOrEmpty(cfg.Position)) cfg.Position = "Bottom";
+                    cfg.BarMonitorMode = NormalizeBarMonitorMode(cfg.BarMonitorMode);
+                    cfg.HudMonitorTarget = NormalizeHudMonitorTarget(cfg.HudMonitorTarget);
+                    cfg.HudLayoutPreset = NormalizeHudLayoutPreset(cfg.HudLayoutPreset);
+                    if (string.IsNullOrEmpty(cfg.Theme)) cfg.Theme = "DarkGlass";
+                    if (string.IsNullOrEmpty(cfg.AccentHex)) { cfg.AccentName = "Auto"; cfg.AccentHex = "#DC4C3E"; }
+                    cfg.WallpaperFitMode = NormalizeWallpaperFitMode(cfg.WallpaperFitMode);
+                    if (!json.Contains("\"CornerRadiusPercent\"")) cfg.CornerRadiusPercent = 100;
+                    if (cfg.CornerRadiusPercent < 0) cfg.CornerRadiusPercent = 0;
+                    if (cfg.CornerRadiusPercent > 100) cfg.CornerRadiusPercent = 100;
+                    if (cfg.DockSizePercent < 70 || cfg.DockSizePercent > 115) cfg.DockSizePercent = 100;
+                    if (!json.Contains("\"OpacityPercent\"")) cfg.OpacityPercent = 44;
+                    if (cfg.OpacityPercent < 10) cfg.OpacityPercent = 10;
+                    if (cfg.OpacityPercent > 95) cfg.OpacityPercent = 95;
+                    if (!json.Contains("\"HudOpacityPercent\"")) cfg.HudOpacityPercent = 58;
+                    if (cfg.HudOpacityPercent < 5) cfg.HudOpacityPercent = 5;
+                    if (cfg.HudOpacityPercent > 95) cfg.HudOpacityPercent = 95;
+
+                    if (!json.Contains("AutoSyncWallpaperAccent")) cfg.AutoSyncWallpaperAccent = true;
+                    if (!json.Contains("AutoCheckUpdates")) cfg.AutoCheckUpdates = true;
+                    if (!json.Contains("EnableLiquidRefraction")) cfg.EnableLiquidRefraction = true;
+                    if (!json.Contains("EnableLivePreviews")) cfg.EnableLivePreviews = true;
+                    if (!json.Contains("ShowTaskView")) cfg.ShowTaskView = true;
+                    if (!json.Contains("ShowDesktopWidget")) { cfg.ShowDesktopWidget = true; cfg.DesktopWidgetLeft = -1; cfg.DesktopWidgetTop = -1; }
+                    if (!json.Contains("DesktopWidgetLocked")) cfg.DesktopWidgetLocked = true;
+                    if (!json.Contains("ShowHudShortcutsShelf")) cfg.ShowHudShortcutsShelf = true;
+                    if (!json.Contains("ShowHudDeckRail")) cfg.ShowHudDeckRail = true;
+                    if (cfg.DefaultHudPage < 0 || cfg.DefaultHudPage > 2) cfg.DefaultHudPage = 0;
+                    if (!json.Contains("ShowHudWeather")) cfg.ShowHudWeather = true;
+                    if (!json.Contains("ShowHudMedia")) cfg.ShowHudMedia = true;
+                    if (!json.Contains("ShowHudStats")) cfg.ShowHudStats = true;
+                    if (!json.Contains("ShowHudAgenda")) cfg.ShowHudAgenda = true;
+                    if (!json.Contains("ShowPrayerTimes")) cfg.ShowPrayerTimes = true;
+                    if (!json.Contains("AutoBatterySaver")) cfg.AutoBatterySaver = true;
+                    if (cfg.BatterySaverThreshold < 10 || cfg.BatterySaverThreshold > 50) cfg.BatterySaverThreshold = 25;
+                    if (!json.Contains("AutoGamingMode")) cfg.AutoGamingMode = true;
+                    if (!json.Contains("WorkStartHour") || cfg.WorkStartHour < 0 || cfg.WorkStartHour > 23) cfg.WorkStartHour = 9;
+                    if (!json.Contains("WorkEndHour") || cfg.WorkEndHour < 0 || cfg.WorkEndHour > 23) cfg.WorkEndHour = 17;
+
+                    // One-time migration from v5 cluttered bar -> v6 clean Monolith bar + Permanent Wallpaper HUD
+                    if (!json.Contains("MinimalBarMigrated") || !cfg.MinimalBarMigrated)
+                    {
+                        cfg.ShowWeather = false;
+                        cfg.ShowMedia = false;
+                        cfg.ShowStats = false;
+                        cfg.ShowSpeakers = false;
+                        cfg.ShowSearchPill = false;
+                        cfg.ShowClockSeconds = false;
+                        cfg.ShowDesktopWidget = true;
+                        cfg.DesktopWidgetLocked = true;
+                        cfg.ShowHudWeather = true;
+                        cfg.ShowHudMedia = true;
+                        cfg.ShowHudStats = true;
+                        cfg.ShowHudAgenda = true;
+                        cfg.AutoSyncWallpaperAccent = true;
+                        cfg.EnableLiquidRefraction = true;
+                        cfg.EnableLivePreviews = true;
+                        cfg.OpacityPercent = 44;
+                        cfg.DesktopWidgetLeft = 42;
+                        cfg.DesktopWidgetTop = 26;
+                        cfg.MinimalBarMigrated = true;
+                        Save(cfg);
+                    }
+
+                    if (cfg.RecentCommands == null) cfg.RecentCommands = new List<string>();
+                    string todayKey = DateTime.Today.ToString("yyyy-MM-dd");
+                    if (cfg.ScreenTimeDate != todayKey) { cfg.ScreenTimeDate = todayKey; cfg.ScreenTimeSeconds = 0; }
+                    if (healedGlyphs) Save(cfg);
+                    return cfg;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("ConfigManager.Load", ex);
+                if (backupOnCorrupt)
+                {
+                    try
+                    {
+                        if (File.Exists(path))
+                        {
+                            string bak = path + ".corrupt_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                            File.Copy(path, bak, true);
+                        }
+                    }
+                    catch { }
+                }
+            }
+            return null;
         }
 
         private static readonly object _saveLock = new object();
@@ -311,6 +391,41 @@ namespace AuraBar
             return sb.ToString();
         }
 
+        public static string NormalizeBarMonitorMode(string mode)
+        {
+            if (string.IsNullOrWhiteSpace(mode)) return "All";
+            string m = mode.Trim();
+            if (string.Equals(m, "All", StringComparison.OrdinalIgnoreCase)) return "All";
+            if (string.Equals(m, "Primary", StringComparison.OrdinalIgnoreCase)) return "Primary";
+            if (string.Equals(m, "FollowCursor", StringComparison.OrdinalIgnoreCase)) return "FollowCursor";
+            if (m.StartsWith("Monitor:", StringComparison.OrdinalIgnoreCase) && m.Length > 8)
+                return "Monitor:" + m.Substring(8).Trim();
+            return "All";
+        }
+
+        public static string NormalizeHudMonitorTarget(string target)
+        {
+            if (string.IsNullOrWhiteSpace(target)) return "Primary";
+            string t = target.Trim();
+            if (string.Equals(t, "Primary", StringComparison.OrdinalIgnoreCase)) return "Primary";
+            if (string.Equals(t, "FollowBar", StringComparison.OrdinalIgnoreCase)) return "FollowBar";
+            if (t.StartsWith("Monitor:", StringComparison.OrdinalIgnoreCase) && t.Length > 8)
+                return "Monitor:" + t.Substring(8).Trim();
+            return t;
+        }
+
+        public static string NormalizeHudLayoutPreset(string preset)
+        {
+            if (string.IsNullOrWhiteSpace(preset)) return "Standard";
+            switch (preset.Trim().ToLowerInvariant())
+            {
+                case "minimal": return "Minimal";
+                case "work": return "Work";
+                case "system": return "System";
+                default: return "Standard";
+            }
+        }
+
         public static string NormalizeWallpaperFitMode(string mode)
         {
             if (string.IsNullOrWhiteSpace(mode)) return "Fill";
@@ -339,6 +454,7 @@ namespace AuraBar
                         File.Replace(tmp, ConfigPath, null, true);
                     else
                         File.Move(tmp, ConfigPath);
+                    try { File.Copy(ConfigPath, LastGoodConfigPath, true); } catch { }
                 }
             }
             catch (Exception ex) { Log.Error("ConfigManager.Save", ex); }
@@ -355,6 +471,22 @@ namespace AuraBar
             catch { return false; }
         }
 
+        private static readonly HashSet<string> RiskyScriptExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".scr", ".pif", ".reg", ".msi", ".cpl"
+        };
+
+        public static bool IsRiskyScriptFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            try
+            {
+                string ext = Path.GetExtension(path.Trim());
+                return !string.IsNullOrEmpty(ext) && RiskyScriptExtensions.Contains(ext);
+            }
+            catch { return true; }
+        }
+
         public static bool IsSafeLocalOrWebTarget(string target)
         {
             if (string.IsNullOrWhiteSpace(target)) return false;
@@ -367,18 +499,19 @@ namespace AuraBar
             if (low == "downloads" || low == "browser" || low == "terminal" || low == "snip" || low == "settings" || low == "lock")
                 return true;
 
-            // Block UNC network paths (\\, //, /\, \/) and non-HTTP(S) protocol handlers before touching filesystem
+            // Block UNC network paths (\\, //, /\, \/) and non-HTTPS protocol handlers before touching filesystem
             if (t.StartsWith(@"\\") || t.StartsWith("//") || t.StartsWith(@"/\") || t.StartsWith(@"\/"))
                 return false;
 
             Uri uri;
             if (Uri.TryCreate(t, UriKind.Absolute, out uri))
             {
-                if (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+                if (uri.Scheme == Uri.UriSchemeHttps)
                     return true;
                 if (!uri.IsFile) return false;
             }
 
+            if (IsRiskyScriptFile(t)) return false;
             return Path.IsPathRooted(t) && (File.Exists(t) || Directory.Exists(t));
         }
 
@@ -388,7 +521,9 @@ namespace AuraBar
             string name = Path.GetFileName(path.Trim()).ToLowerInvariant();
             return name == "cmd.exe" || name == "powershell.exe" || name == "pwsh.exe" ||
                    name == "wscript.exe" || name == "cscript.exe" || name == "mshta.exe" ||
-                   name == "rundll32.exe" || name == "regsvr32.exe";
+                   name == "rundll32.exe" || name == "regsvr32.exe" || name == "conhost.exe" ||
+                   name == "forfiles.exe" || name == "pcalua.exe" || name == "certutil.exe" ||
+                   name == "bitsadmin.exe" || name == "msiexec.exe";
         }
 
         public static bool ImportFromFile(string srcPath, AppConfig targetCfg)
@@ -401,7 +536,10 @@ namespace AuraBar
                 var loaded = ser.Deserialize<AppConfig>(json);
                 if (loaded == null || string.IsNullOrEmpty(loaded.Theme)) return false;
 
-                targetCfg.Position = string.IsNullOrEmpty(loaded.Position) ? "Bottom" : loaded.Position;
+                targetCfg.Position = (string.IsNullOrEmpty(loaded.Position) || loaded.Position != "Top") ? "Bottom" : "Top";
+                targetCfg.BarMonitorMode = NormalizeBarMonitorMode(loaded.BarMonitorMode);
+                targetCfg.PerMonitorWindowFilter = loaded.PerMonitorWindowFilter;
+                targetCfg.HudMonitorTarget = NormalizeHudMonitorTarget(loaded.HudMonitorTarget);
                 targetCfg.Theme = loaded.Theme;
                 targetCfg.AccentName = loaded.AccentName ?? "Auto";
                 targetCfg.AccentHex = string.IsNullOrEmpty(loaded.AccentHex) ? "#3B82F6" : loaded.AccentHex;
@@ -430,6 +568,10 @@ namespace AuraBar
                 targetCfg.ShowWeather = loaded.ShowWeather;
                 targetCfg.ShowDesktopWidget = loaded.ShowDesktopWidget;
                 targetCfg.DesktopWidgetLocked = loaded.DesktopWidgetLocked;
+                targetCfg.HudLayoutPreset = NormalizeHudLayoutPreset(loaded.HudLayoutPreset);
+                targetCfg.ShowHudShortcutsShelf = loaded.ShowHudShortcutsShelf;
+                targetCfg.ShowHudDeckRail = loaded.ShowHudDeckRail;
+                targetCfg.DefaultHudPage = Math.Max(0, Math.Min(2, loaded.DefaultHudPage));
                 targetCfg.ShowPomodoro = loaded.ShowPomodoro;
                 targetCfg.ShowNotes = loaded.ShowNotes;
                 targetCfg.ShowHudWeather = loaded.ShowHudWeather;
@@ -437,6 +579,12 @@ namespace AuraBar
                 targetCfg.ShowHudStats = loaded.ShowHudStats;
                 targetCfg.ShowHudAgenda = loaded.ShowHudAgenda;
                 targetCfg.ShowPrayerTimes = loaded.ShowPrayerTimes;
+                targetCfg.AutoBatterySaver = loaded.AutoBatterySaver;
+                targetCfg.BatterySaverThreshold = loaded.BatterySaverThreshold >= 10 && loaded.BatterySaverThreshold <= 50 ? loaded.BatterySaverThreshold : 25;
+                targetCfg.AutoGamingMode = loaded.AutoGamingMode;
+                targetCfg.WorkScheduleEnabled = loaded.WorkScheduleEnabled;
+                targetCfg.WorkStartHour = Math.Max(0, Math.Min(23, loaded.WorkStartHour));
+                targetCfg.WorkEndHour = Math.Max(0, Math.Min(23, loaded.WorkEndHour));
                 targetCfg.WeatherCity = loaded.WeatherCity ?? "";
                 targetCfg.Scratchpad = loaded.Scratchpad ?? "";
                 if (loaded.PinnedApps != null && loaded.PinnedApps.Count > 0)
@@ -446,7 +594,8 @@ namespace AuraBar
                     {
                         if (p == null || string.IsNullOrWhiteSpace(p.Path)) continue;
                         string pp = p.Path.Trim();
-                        if (pp.StartsWith(@"\\") || pp.StartsWith("//") || pp.StartsWith(@"/\") || pp.StartsWith(@"\/") || !Path.IsPathRooted(pp) || !File.Exists(pp)) continue;
+                        if (pp.StartsWith(@"\\") || pp.StartsWith("//") || pp.StartsWith(@"/\") || pp.StartsWith(@"\/") ||
+                            !Path.IsPathRooted(pp) || IsRiskyScriptFile(pp) || !File.Exists(pp)) continue;
                         string args = IsRiskyScriptEngine(pp) ? "" : (p.Args ?? "");
                         safePinned.Add(new PinnedAppItem { Name = string.IsNullOrWhiteSpace(p.Name) ? Path.GetFileNameWithoutExtension(pp) : p.Name, Path = pp, Args = args });
                     }

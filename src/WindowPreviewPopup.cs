@@ -267,29 +267,35 @@ namespace AuraBar
                 });
             }
 
-            // Position cleanly anchored above/below dock tile
+            // Position cleanly anchored above/below dock tile on the exact target monitor
             try
             {
                 Point pt = anchor.PointToScreen(new Point(anchor.ActualWidth / 2.0, 0));
-                PresentationSource src = PresentationSource.FromVisual(ownerDock);
-                double dpiX = (src != null && src.CompositionTarget != null) ? src.CompositionTarget.TransformToDevice.M11 : 1.0;
+                Point dockOriginPx = ownerDock.PointToScreen(new Point(0, 0));
+                var mon = MonitorManager.GetScreenFromPointPx((int)Math.Round(pt.X), (int)Math.Round(pt.Y));
+                double dpi = mon.DpiScale > 0 ? mon.DpiScale : 1.0;
 
-                double cx = pt.X / dpiX;
-                double left = cx - Width / 2.0;
-                double vLeft = SystemParameters.VirtualScreenLeft;
-                double sw = SystemParameters.VirtualScreenWidth;
-                if (left < vLeft + 8) left = vLeft + 8;
-                if (left + Width > vLeft + sw - 8) left = vLeft + sw - Width - 8;
+                int physW = (int)Math.Round(Width * dpi);
+                int physH = (int)Math.Round(Height * dpi);
+                int physLeft = (int)Math.Round(pt.X - physW / 2.0);
+                if (physLeft < mon.BoundsPx.Left + 8) physLeft = mon.BoundsPx.Left + 8;
+                if (physLeft + physW > mon.BoundsPx.Right - 8) physLeft = Math.Max(mon.BoundsPx.Left + 8, mon.BoundsPx.Right - physW - 8);
 
-                Left = left;
-                double dockContentEdge = isTop ? (ownerDock.Top + Math.Max(28, ownerDock.ActualHeight - 25)) : (ownerDock.Top + 26);
-                double top = isTop ? (dockContentEdge + 6) : (dockContentEdge - Height - 6);
-                if (top < 4) top = 4;
-                Top = top;
+                double dockEdgePx = isTop
+                    ? (dockOriginPx.Y + Math.Max(28, ownerDock.ActualHeight - 25) * dpi)
+                    : (dockOriginPx.Y + 26 * dpi);
+                int physTop = isTop ? (int)Math.Round(dockEdgePx + 6 * dpi) : (int)Math.Round(dockEdgePx - physH - 6 * dpi);
+                if (physTop < mon.BoundsPx.Top + 4) physTop = mon.BoundsPx.Top + 4;
+                if (physTop + physH > mon.BoundsPx.Bottom - 4) physTop = Math.Max(mon.BoundsPx.Top + 4, mon.BoundsPx.Bottom - physH - 4);
+
+                if (!IsVisible) Show();
+                MonitorManager.PlaceWindowPhysical(this, physLeft, physTop, physW, physH);
             }
-            catch { }
+            catch
+            {
+                if (!IsVisible) Show();
+            }
 
-            if (!IsVisible) Show();
             UpdateLayout();
             BindAllDwmThumbnails();
         }

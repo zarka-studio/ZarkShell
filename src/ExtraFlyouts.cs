@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -10,6 +12,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace AuraBar
 {
@@ -227,38 +230,74 @@ namespace AuraBar
         }
     }
 
-    // 3. Clipboard History Flyout (Last 10 Copied Texts)
+    // 3. DPAPI-Encrypted Clipboard History Flyout (Text + Images + Search + Pin)
     public class ClipboardHistoryFlyout : GlassFlyoutBase
     {
-        private readonly List<string> _history;
+        private readonly List<ClipboardEntry> _history;
         private readonly Action<string> _onToast;
         private readonly StackPanel _listPanel;
+        private readonly TextBox _searchBox;
+        private List<ClipboardEntry> _currentFiltered = new List<ClipboardEntry>();
 
-        public ClipboardHistoryFlyout(AuraTheme theme, List<string> history, Action<string> onToast) : base(theme, 325, 430)
+        public ClipboardHistoryFlyout(AuraTheme theme, List<ClipboardEntry> history, Action<string> onToast) : base(theme, 344, 470)
         {
             _history = history;
             _onToast = onToast;
 
             var stack = new StackPanel();
-            var topDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var topDock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
 
-            var clearBtn = CreateActionButton("Hapus Semua", () =>
+            var clearBtn = CreateActionButton("Bersihkan", () =>
             {
-                _history.Clear();
+                _history.RemoveAll(x => !x.Pinned);
+                ClipboardHistoryStore.Save(_history);
                 RenderItems();
-                if (_onToast != null) _onToast("✓ Riwayat clipboard dikosongkan");
+                if (_onToast != null) _onToast("✓ Clipboard non-pin dibersihkan");
             });
             clearBtn.Padding = new Thickness(8, 3, 8, 3);
             clearBtn.FontSize = 11;
             DockPanel.SetDock(clearBtn, Dock.Right);
             topDock.Children.Add(clearBtn);
-            topDock.Children.Add(UiHelpers.CreateText("Riwayat Clipboard (10 Terakhir)", 13, theme.TextPrimary, FontWeights.SemiBold));
+            topDock.Children.Add(UiHelpers.CreateText("Clipboard Terenkripsi (DPAPI)", 13, theme.TextPrimary, FontWeights.SemiBold));
             stack.Children.Add(topDock);
+
+            var searchHost = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            _searchBox = new TextBox
+            {
+                Background = theme.PillBg,
+                Foreground = theme.TextPrimary,
+                CaretBrush = theme.Accent,
+                BorderBrush = theme.BorderStroke,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 5, 8, 5),
+                FontSize = 11.5,
+                ToolTip = "Cari riwayat teks clipboard (Enter = salin teratas)"
+            };
+            var searchHint = UiHelpers.CreateText("Cari clipboard... (Enter = salin teratas)", 11.2, theme.TextSecondary);
+            searchHint.Margin = new Thickness(10, 0, 0, 0);
+            searchHint.VerticalAlignment = VerticalAlignment.Center;
+            searchHint.IsHitTestVisible = false;
+            _searchBox.TextChanged += (s, e) =>
+            {
+                searchHint.Visibility = string.IsNullOrEmpty(_searchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+                RenderItems();
+            };
+            _searchBox.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter && _currentFiltered.Count > 0)
+                {
+                    e.Handled = true;
+                    CopyAndClose(_currentFiltered[0]);
+                }
+            };
+            searchHost.Children.Add(_searchBox);
+            searchHost.Children.Add(searchHint);
+            stack.Children.Add(searchHost);
 
             _listPanel = new StackPanel();
             var scroller = new SmoothScrollViewer
             {
-                MaxHeight = 320,
+                MaxHeight = 330,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Content = _listPanel
             };
@@ -266,49 +305,117 @@ namespace AuraBar
 
             RootBorder.Child = stack;
             RenderItems();
+            Loaded += (s, e) => { try { _searchBox.Focus(); Keyboard.Focus(_searchBox); } catch { } };
+        }
+
+        private void CopyAndClose(ClipboardEntry entry)
+        {
+            if (entry == null) return;
+            try
+            {
+                if (entry.IsImage && !string.IsNullOrEmpty(entry.ImageBase64))
+                {
+                    var full = ClipboardHistoryStore.DecodeImage(entry.ImageBase64, 0);
+                    if (full != null) Clipboard.SetImage(full);
+                }
+                else
+                {
+                    Clipboard.SetText(entry.Text ?? "");
+                }
+                if (_onToast != null) _onToast("📋 Disalin ulang ke Clipboard!");
+            }
+            catch { }
+            Close();
         }
 
         private void RenderItems()
         {
             _listPanel.Children.Clear();
-            if (_history.Count == 0)
+            string q = (_searchBox != null ? _searchBox.Text : "") ?? "";
+            q = q.Trim().ToLowerInvariant();
+
+            _currentFiltered = _history.Where(x =>
+                string.IsNullOrEmpty(q) ||
+                (!string.IsNullOrEmpty(x.Text) && x.Text.ToLowerInvariant().Contains(q))).ToList();
+            var filtered = _currentFiltered;
+
+            if (filtered.Count == 0)
             {
-                _listPanel.Children.Add(UiHelpers.CreateText("Belum ada teks yang di-copy.\nSetiap kamu menekan Ctrl+C, teks otomatis masuk ke sini.", 11.5, Theme.TextSecondary));
+                _listPanel.Children.Add(UiHelpers.CreateText(
+                    _history.Count == 0
+                        ? "Belum ada riwayat teks/gambar.\nTekan Ctrl+C atau Win+Shift+S — tersimpan aman dengan DPAPI."
+                        : "Tidak ada item yang cocok dengan pencarian.",
+                    11.5, Theme.TextSecondary));
                 return;
             }
 
-            foreach (var clip in _history.ToArray())
+            foreach (var item in filtered)
             {
-                string clipCopy = clip;
-                string preview = clip.Replace("\r", " ").Replace("\n", " ").Trim();
-                if (preview.Length > 95) preview = preview.Substring(0, 95) + "...";
-
+                var entry = item;
                 var dock = new DockPanel();
+
                 var del = new TextBlock
                 {
                     Text = "×",
                     FontSize = 14,
                     Foreground = Theme.TextSecondary,
                     Cursor = Cursors.Hand,
-                    Margin = new Thickness(8, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center
+                    Margin = new Thickness(6, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "Hapus item"
                 };
                 del.MouseLeftButtonUp += (s, e) =>
                 {
                     e.Handled = true;
-                    _history.Remove(clipCopy);
+                    _history.Remove(entry);
+                    ClipboardHistoryStore.Save(_history);
                     RenderItems();
                 };
                 DockPanel.SetDock(del, Dock.Right);
                 dock.Children.Add(del);
 
-                var txt = UiHelpers.CreateText(preview, 11.8, Theme.TextPrimary);
-                txt.TextWrapping = TextWrapping.Wrap;
-                dock.Children.Add(txt);
+                var pinBtn = UiHelpers.CreateGlyph("\uE718", 11.5, entry.Pinned ? Theme.Accent : Theme.TextSecondary);
+                pinBtn.Cursor = Cursors.Hand;
+                pinBtn.Margin = new Thickness(6, 0, 2, 0);
+                pinBtn.VerticalAlignment = VerticalAlignment.Center;
+                pinBtn.ToolTip = entry.Pinned ? "Lepas Pin" : "Pin agar tidak terhapus otomatis";
+                pinBtn.MouseLeftButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    entry.Pinned = !entry.Pinned;
+                    ClipboardHistoryStore.TrimAndSort(_history);
+                    ClipboardHistoryStore.Save(_history);
+                    RenderItems();
+                };
+                DockPanel.SetDock(pinBtn, Dock.Right);
+                dock.Children.Add(pinBtn);
+
+                if (entry.IsImage && !string.IsNullOrEmpty(entry.ImageBase64))
+                {
+                    var thumb = ClipboardHistoryStore.DecodeImage(entry.ImageBase64, 96);
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    if (thumb != null)
+                    {
+                        var img = new Image { Source = thumb, Width = 54, Height = 36, Stretch = Stretch.UniformToFill, Margin = new Thickness(0, 0, 9, 0) };
+                        row.Children.Add(new Border { CornerRadius = new CornerRadius(5), ClipToBounds = true, Child = img });
+                    }
+                    row.Children.Add(UiHelpers.CreateText(entry.Text ?? "Gambar Clipboard", 11.5, Theme.TextPrimary, FontWeights.Medium));
+                    dock.Children.Add(row);
+                }
+                else
+                {
+                    string preview = (entry.Text ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+                    if (preview.Length > 95) preview = preview.Substring(0, 95) + "...";
+                    var txt = UiHelpers.CreateText(preview, 11.8, Theme.TextPrimary);
+                    txt.TextWrapping = TextWrapping.Wrap;
+                    dock.Children.Add(txt);
+                }
 
                 var card = new Border
                 {
-                    Background = Theme.PillBg,
+                    Background = entry.Pinned ? Theme.AccentSoft : Theme.PillBg,
+                    BorderBrush = entry.Pinned ? Theme.Accent : Brushes.Transparent,
+                    BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(9),
                     Padding = new Thickness(9, 7, 9, 7),
                     Margin = new Thickness(0, 0, 0, 5),
@@ -317,12 +424,243 @@ namespace AuraBar
                     Child = dock
                 };
                 card.MouseEnter += (s, e) => card.Background = Theme.PillHoverBg;
+                card.MouseLeave += (s, e) => card.Background = entry.Pinned ? Theme.AccentSoft : Theme.PillBg;
+                card.MouseLeftButtonUp += (s, e) => CopyAndClose(entry);
+                _listPanel.Children.Add(card);
+            }
+        }
+    }
+
+    // 3B. Drag-and-Drop File Shelf Flyout (temporary holding tray across folders/apps)
+    public class FileShelfFlyout : GlassFlyoutBase
+    {
+        private readonly List<FileShelfItem> _items;
+        private readonly Action<string> _onToast;
+        private readonly Action _onChanged;
+        private readonly StackPanel _listPanel;
+        private readonly TextBlock _titleTb;
+        private Point _dragStart;
+        private bool _dragCandidate;
+
+        public FileShelfFlyout(AuraTheme theme, List<FileShelfItem> items, Action<string> onToast, Action onChanged = null)
+            : base(theme, 344, 470)
+        {
+            _items = items;
+            _onToast = onToast;
+            _onChanged = onChanged;
+
+            var stack = new StackPanel();
+            var topDock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+
+            var copyPathsBtn = CreateActionButton("Salin Path", () =>
+            {
+                if (_items.Count == 0) return;
+                try { Clipboard.SetText(string.Join("\r\n", _items.Select(x => x.Path))); } catch { }
+                if (_onToast != null) _onToast("📋 " + _items.Count + " path file disalin");
+            });
+            copyPathsBtn.Padding = new Thickness(8, 3, 8, 3);
+            copyPathsBtn.FontSize = 11;
+            copyPathsBtn.Margin = new Thickness(0, 0, 5, 0);
+
+            var clearBtn = CreateActionButton("Kosongkan", () =>
+            {
+                _items.Clear();
+                FileShelfStore.Save(_items);
+                if (_onChanged != null) _onChanged();
+                RenderItems();
+                if (_onToast != null) _onToast("✓ File Shelf dikosongkan");
+            });
+            clearBtn.Padding = new Thickness(8, 3, 8, 3);
+            clearBtn.FontSize = 11;
+            DockPanel.SetDock(clearBtn, Dock.Right);
+            DockPanel.SetDock(copyPathsBtn, Dock.Right);
+            topDock.Children.Add(clearBtn);
+            topDock.Children.Add(copyPathsBtn);
+            _titleTb = UiHelpers.CreateText("File Shelf (" + _items.Count + ")", 13, theme.TextPrimary, FontWeights.SemiBold);
+            topDock.Children.Add(_titleTb);
+            stack.Children.Add(topDock);
+
+            // Drop Zone + Add button
+            var dropContent = new DockPanel();
+            var addBtn = CreateActionButton("+ Tambah", () =>
+            {
+                SuspendAutoClose = true;
+                try
+                {
+                    var dlg = new OpenFileDialog { Title = "Pilih File untuk Ditaruh di File Shelf", Multiselect = true };
+                    if (dlg.ShowDialog() == true)
+                    {
+                        int added = FileShelfStore.AddPaths(_items, dlg.FileNames);
+                        if (added > 0 && _onChanged != null) _onChanged();
+                        RenderItems();
+                    }
+                }
+                finally
+                {
+                    SuspendAutoClose = false;
+                    Activate();
+                }
+            }, true);
+            addBtn.Padding = new Thickness(9, 4, 9, 4);
+            addBtn.FontSize = 11;
+            DockPanel.SetDock(addBtn, Dock.Right);
+            dropContent.Children.Add(addBtn);
+            dropContent.Children.Add(UiHelpers.CreateText("Tarik & lepas file ke sini, lalu seret keluar", 11, theme.TextSecondary));
+
+            var dropZone = new Border
+            {
+                Background = theme.PillBg,
+                BorderBrush = theme.Accent,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(0, 0, 0, 8),
+                AllowDrop = true,
+                Child = dropContent
+            };
+            dropZone.DragEnter += (s, e) =>
+            {
+                e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            };
+            dropZone.Drop += (s, e) =>
+            {
+                if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                int added = FileShelfStore.AddPaths(_items, files);
+                if (added > 0)
+                {
+                    if (_onChanged != null) _onChanged();
+                    RenderItems();
+                    if (_onToast != null) _onToast("📥 " + added + " file masuk ke File Shelf");
+                }
+            };
+            stack.Children.Add(dropZone);
+
+            _listPanel = new StackPanel();
+            stack.Children.Add(new SmoothScrollViewer
+            {
+                MaxHeight = 310,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = _listPanel
+            });
+
+            RootBorder.Child = stack;
+            RenderItems();
+        }
+
+        private void RenderItems()
+        {
+            _listPanel.Children.Clear();
+            _items.RemoveAll(x => x == null || (!File.Exists(x.Path) && !Directory.Exists(x.Path)));
+            if (_titleTb != null) _titleTb.Text = "File Shelf (" + _items.Count + ")";
+            if (_items.Count == 0)
+            {
+                _listPanel.Children.Add(UiHelpers.CreateText("Rak transit kosong.\nSeret file ke kotak di atas atau langsung ke ikon File Shelf di taskbar.", 11.5, Theme.TextSecondary));
+                return;
+            }
+
+            foreach (var it in _items.ToArray())
+            {
+                var item = it;
+                var dock = new DockPanel();
+
+                var delBtn = new TextBlock
+                {
+                    Text = "×",
+                    FontSize = 14,
+                    Foreground = Theme.TextSecondary,
+                    Cursor = Cursors.Hand,
+                    Margin = new Thickness(8, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "Keluarkan dari Shelf"
+                };
+                delBtn.MouseLeftButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    _items.Remove(item);
+                    FileShelfStore.Save(_items);
+                    if (_onChanged != null) _onChanged();
+                    RenderItems();
+                };
+                DockPanel.SetDock(delBtn, Dock.Right);
+                dock.Children.Add(delBtn);
+
+                var openBtn = UiHelpers.CreateGlyph("\uE8B7", 12, Theme.Accent);
+                openBtn.Cursor = Cursors.Hand;
+                openBtn.Margin = new Thickness(6, 0, 0, 0);
+                openBtn.VerticalAlignment = VerticalAlignment.Center;
+                openBtn.ToolTip = "Buka Lokasi di Explorer";
+                openBtn.MouseLeftButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    try { Process.Start("explorer.exe", "/select,\"" + item.Path + "\""); } catch { }
+                };
+                DockPanel.SetDock(openBtn, Dock.Right);
+                dock.Children.Add(openBtn);
+
+                var icSrc = NativeMethods.GetFileIcon(item.Path);
+                if (icSrc != null)
+                {
+                    var img = new Image { Source = icSrc, Width = 20, Height = 20, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+                    DockPanel.SetDock(img, Dock.Left);
+                    dock.Children.Add(img);
+                }
+
+                var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                var nameTb = UiHelpers.CreateText(item.Name ?? System.IO.Path.GetFileName(item.Path), 11.8, Theme.TextPrimary, FontWeights.SemiBold);
+                nameTb.TextTrimming = TextTrimming.CharacterEllipsis;
+                meta.Children.Add(nameTb);
+                string sub = item.IsDirectory ? "Folder · Seret keluar untuk pindahkan" : (JunkCleaner.FormatSize(item.SizeBytes) + " · Seret keluar untuk tempel");
+                var subTb = UiHelpers.CreateText(sub, 10, Theme.TextSecondary);
+                subTb.TextTrimming = TextTrimming.CharacterEllipsis;
+                meta.Children.Add(subTb);
+                dock.Children.Add(meta);
+
+                var card = new Border
+                {
+                    Background = Theme.PillBg,
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(9, 6, 9, 6),
+                    Margin = new Thickness(0, 0, 0, 5),
+                    Cursor = Cursors.Hand,
+                    ToolTip = "Seret keluar ke folder/browser lain, atau klik untuk membuka",
+                    Child = dock
+                };
+                card.MouseEnter += (s, e) => card.Background = Theme.PillHoverBg;
                 card.MouseLeave += (s, e) => card.Background = Theme.PillBg;
+                card.PreviewMouseLeftButtonDown += (s, e) =>
+                {
+                    _dragStart = e.GetPosition(card);
+                    _dragCandidate = true;
+                };
+                card.PreviewMouseMove += (s, e) =>
+                {
+                    if (!_dragCandidate || e.LeftButton != MouseButtonState.Pressed) return;
+                    var cur = e.GetPosition(card);
+                    if (Math.Abs(cur.X - _dragStart.X) > 6 || Math.Abs(cur.Y - _dragStart.Y) > 6)
+                    {
+                        _dragCandidate = false;
+                        SuspendAutoClose = true;
+                        try
+                        {
+                            var data = new DataObject(DataFormats.FileDrop, new[] { item.Path });
+                            DragDrop.DoDragDrop(card, data, DragDropEffects.Copy);
+                        }
+                        catch { }
+                        finally { SuspendAutoClose = false; }
+                    }
+                };
                 card.MouseLeftButtonUp += (s, e) =>
                 {
-                    try { Clipboard.SetText(clipCopy); } catch { }
-                    if (_onToast != null) _onToast("📋 Disalin ulang ke Clipboard!");
-                    Close();
+                    _dragCandidate = false;
+                    if (!ConfigManager.IsRiskyScriptFile(item.Path))
+                    {
+                        try { Process.Start(new ProcessStartInfo(item.Path) { UseShellExecute = true }); } catch { }
+                    }
+                    else
+                    {
+                        try { Process.Start("explorer.exe", "/select,\"" + item.Path + "\""); } catch { }
+                    }
                 };
                 _listPanel.Children.Add(card);
             }
@@ -503,20 +841,48 @@ namespace AuraBar
                 }
             }
 
-            if (!IsVisible) Show();
+            bool wasVis = IsVisible;
+            if (!wasVis)
+            {
+                _card.Opacity = 0.0;
+                Show();
+            }
             UpdateLayout();
 
-            double vLeft = SystemParameters.VirtualScreenLeft;
-            double vWidth = SystemParameters.VirtualScreenWidth;
-            double left = anchorCenterX - (ActualWidth / 2.0);
-            if (left < vLeft + 4) left = vLeft + 4;
-            if (left + ActualWidth > vLeft + vWidth - 4) left = vLeft + vWidth - ActualWidth - 4;
-            Left = left;
+            var mon = MonitorManager.GetScreenFromWindow(barWindow);
+            double dpi = mon.DpiScale > 0 ? mon.DpiScale : 1.0;
+            double barLeftDip = barWindow.Left;
+            double barTopDip = barWindow.Top;
+            try
+            {
+                var p = barWindow.PointToScreen(new Point(0, 0));
+                barLeftDip = p.X / dpi;
+                barTopDip = p.Y / dpi;
+            }
+            catch { }
 
-            if (barAtTop)
-                Top = barWindow.Top + Math.Max(28, barWindow.ActualHeight - 25) + 4;
-            else
-                Top = Math.Max(SystemParameters.VirtualScreenTop + 4, barWindow.Top + 22 - ActualHeight);
+            double relAnchor = anchorCenterX - barWindow.Left;
+            if (relAnchor < 0 || relAnchor > Math.Max(barWindow.Width, barWindow.ActualWidth) + 80)
+                relAnchor = (barWindow.ActualWidth > 0 ? barWindow.ActualWidth : barWindow.Width) / 2.0;
+            double absAnchorDip = barLeftDip + relAnchor;
+
+            double mLeft = mon.BoundsPx.Left / dpi;
+            double mTop = mon.BoundsPx.Top / dpi;
+            double mWidth = mon.WidthDip;
+            double mHeight = mon.HeightDip;
+
+            double left = absAnchorDip - (ActualWidth / 2.0);
+            if (left < mLeft + 4) left = mLeft + 4;
+            if (left + ActualWidth > mLeft + mWidth - 4) left = Math.Max(mLeft + 4, mLeft + mWidth - ActualWidth - 4);
+
+            double top = barAtTop
+                ? (barTopDip + Math.Max(28, barWindow.ActualHeight - 25) + 4)
+                : Math.Max(mTop + 4, barTopDip + 22 - ActualHeight);
+            if (top + ActualHeight > mTop + mHeight - 4) top = Math.Max(mTop + 4, mTop + mHeight - ActualHeight - 4);
+
+            MonitorManager.MoveWindowPhysical(this, (int)Math.Round(left * dpi), (int)Math.Round(top * dpi));
+            if (!wasVis)
+                _card.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(110)));
         }
 
         public void HidePreview()

@@ -21,6 +21,8 @@ namespace AuraBar
         public bool IsActive { get; set; }
         public bool IsMinimized { get; set; }
         public ImageSource Icon { get; set; }
+        public Rectangle BoundsPx { get; set; }
+        public string MonitorDeviceName { get; set; }
     }
 
     public static class NativeMethods
@@ -558,6 +560,64 @@ namespace AuraBar
         private const int GWLP_HWNDPARENT = -8;
         private const uint GW_HWNDPREV = 3;
 
+        public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+        public const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
+        public const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
+        public const uint EVENT_OBJECT_SHOW = 0x8002;
+        public const uint EVENT_OBJECT_HIDE = 0x8003;
+        public const uint EVENT_OBJECT_NAMECHANGE = 0x800C;
+        public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+        public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+
+        public delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool IsZoomed(IntPtr hWnd);
+
+        public static void SnapWindow(IntPtr hwnd, string side, AppConfig cfg)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {
+                if (IsZoomed(hwnd) || IsIconic(hwnd))
+                    ShowWindow(hwnd, SW_RESTORE);
+
+                var sc = MonitorManager.GetScreenFromHwnd(hwnd);
+                double dpi = sc.DpiScale > 0 ? sc.DpiScale : 1.0;
+                var area = (cfg == null || cfg.HideNativeTaskbar) ? sc.BoundsPx : sc.WorkingAreaPx;
+                int topOff = (cfg != null && cfg.Position == "Top") ? (int)Math.Round(72 * dpi) : 0;
+                int botOff = (cfg == null || cfg.Position != "Top") ? (int)Math.Round(72 * dpi) : 0;
+
+                int workL = area.Left;
+                int workT = area.Top + topOff;
+                int workW = Math.Max(320, area.Width);
+                int workH = Math.Max(240, area.Height - topOff - botOff);
+
+                int x = workL, y = workT, w = workW / 2, h = workH;
+                if (string.Equals(side, "Right", StringComparison.OrdinalIgnoreCase))
+                    x = workL + (workW - w);
+                else if (string.Equals(side, "Center", StringComparison.OrdinalIgnoreCase))
+                {
+                    w = (int)Math.Round(workW * 0.80);
+                    h = (int)Math.Round(workH * 0.86);
+                    x = workL + (workW - w) / 2;
+                    y = workT + (workH - h) / 2;
+                }
+
+                SetWindowPos(hwnd, HWND_TOP, x, y, w, h, 0);
+                SwitchToThisWindow(hwnd, true);
+            }
+            catch { }
+        }
+
         [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
         private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
 
@@ -700,7 +760,7 @@ namespace AuraBar
         }
 
         // Generates a lightweight cropped desktop wallpaper strip for real Frosted Glass inside full-pill corners!
-        public static ImageSource LoadWallpaperStrip(bool atBottom, double barHeightRatio)
+        public static ImageSource LoadWallpaperStrip(bool atBottom, double barHeightRatio, int targetScreenW = 0, int targetScreenH = 0)
         {
             try
             {
@@ -719,8 +779,8 @@ namespace AuraBar
                 using (var ms = new MemoryStream(bytes))
                 using (var srcBmp = new Bitmap(ms))
                 {
-                    int sw = GetSystemMetrics(SM_CXSCREEN);
-                    int sh = GetSystemMetrics(SM_CYSCREEN);
+                    int sw = targetScreenW > 0 ? targetScreenW : GetSystemMetrics(SM_CXSCREEN);
+                    int sh = targetScreenH > 0 ? targetScreenH : GetSystemMetrics(SM_CYSCREEN);
                     if (sw <= 0 || sh <= 0) { sw = 1920; sh = 1080; }
 
                     // Aspect-Fill crop region matching Windows Fill mode
@@ -775,20 +835,53 @@ namespace AuraBar
             catch { return null; }
         }
 
-        public static int GetVisibleNativeTaskbarBottomPx()
+        public static int GetVisibleNativeTaskbarBottomPx(Rectangle? monitorBounds = null)
         {
             try
             {
-                IntPtr tray = FindWindow("Shell_TrayWnd", null);
-                if (tray == IntPtr.Zero || !IsWindowVisible(tray)) return 0;
-                RECT r;
-                if (GetWindowRect(tray, out r))
+                Rectangle bounds = monitorBounds ?? System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                bool isPrimary = (bounds == System.Windows.Forms.Screen.PrimaryScreen.Bounds);
+
+                if (isPrimary)
                 {
-                    int sh = GetSystemMetrics(SM_CYSCREEN);
-                    int visiblePx = sh - r.Top;
-                    // Ignore Windows auto-hidden taskbar (typically only 1-4px peeking at screen edge)
-                    if (visiblePx > 12 && visiblePx < 160 && r.Bottom >= sh - 4)
-                        return visiblePx;
+                    IntPtr tray = FindWindow("Shell_TrayWnd", null);
+                    if (tray != IntPtr.Zero && IsWindowVisible(tray))
+                    {
+                        RECT r;
+                        if (GetWindowRect(tray, out r))
+                        {
+                            int visiblePx = bounds.Bottom - r.Top;
+                            if (visiblePx > 12 && visiblePx < 160 && r.Bottom >= bounds.Bottom - 4)
+                                return visiblePx;
+                        }
+                    }
+                }
+                else
+                {
+                    int foundPx = 0;
+                    EnumWindows((h, l) =>
+                    {
+                        if (!IsWindowVisible(h)) return true;
+                        var cls = new StringBuilder(64);
+                        GetClassName(h, cls, cls.Capacity);
+                        if (cls.ToString() != "Shell_SecondaryTrayWnd") return true;
+                        RECT r;
+                        if (GetWindowRect(h, out r))
+                        {
+                            var rect = new Rectangle(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+                            if (bounds.IntersectsWith(rect))
+                            {
+                                int visiblePx = bounds.Bottom - r.Top;
+                                if (visiblePx > 12 && visiblePx < 160 && r.Bottom >= bounds.Bottom - 4)
+                                {
+                                    foundPx = visiblePx;
+                                    return false;
+                                }
+                            }
+                        }
+                        return true;
+                    }, IntPtr.Zero);
+                    return foundPx;
                 }
             }
             catch { }
@@ -807,13 +900,18 @@ namespace AuraBar
                         ShowWindow(tray, visible ? SW_SHOW : SW_HIDE);
                 }
 
-                IntPtr secTray = FindWindow("Shell_SecondaryTrayWnd", null);
-                if (secTray != IntPtr.Zero)
+                EnumWindows((h, l) =>
                 {
-                    bool secVis = IsWindowVisible(secTray);
-                    if (secVis != visible)
-                        ShowWindow(secTray, visible ? SW_SHOW : SW_HIDE);
-                }
+                    var cls = new StringBuilder(64);
+                    GetClassName(h, cls, cls.Capacity);
+                    if (cls.ToString() == "Shell_SecondaryTrayWnd")
+                    {
+                        bool secVis = IsWindowVisible(h);
+                        if (secVis != visible)
+                            ShowWindow(h, visible ? SW_SHOW : SW_HIDE);
+                    }
+                    return true;
+                }, IntPtr.Zero);
             }
             catch { }
         }
@@ -823,6 +921,7 @@ namespace AuraBar
         private static uint _appBarCallbackMsg;
         private static bool _lastAppBarAtBottom;
         private static int _lastAppBarPx;
+        private static Rectangle _lastAppBarBounds;
 
         // Official Win32 query: true if Windows native taskbar has Auto-Hide enabled (reserves 0px work area).
         public static bool IsNativeTaskbarAutoHide()
@@ -836,11 +935,15 @@ namespace AuraBar
             catch { return false; }
         }
 
-        public static void RegisterAndReserveAppBar(IntPtr hwnd, bool atBottom, int reservedPhysicalPx)
+        public static void RegisterAndReserveAppBar(IntPtr hwnd, bool atBottom, int reservedPhysicalPx, Rectangle? monitorBounds = null)
         {
             if (hwnd == IntPtr.Zero) return;
+            Rectangle bounds = monitorBounds ?? new Rectangle(0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            if (bounds.Width <= 0 || bounds.Height <= 0) return;
+
             // Skip redundant ABM_SETPOS broadcasts so open apps never get force-resized/unstable!
-            if (_appBarRegistered && _appBarHwnd == hwnd && _lastAppBarAtBottom == atBottom && _lastAppBarPx == reservedPhysicalPx)
+            if (_appBarRegistered && _appBarHwnd == hwnd && _lastAppBarAtBottom == atBottom &&
+                _lastAppBarPx == reservedPhysicalPx && _lastAppBarBounds == bounds)
                 return;
             try
             {
@@ -861,10 +964,6 @@ namespace AuraBar
                     _appBarHwnd = hwnd;
                 }
 
-                int sw = GetSystemMetrics(SM_CXSCREEN);
-                int sh = GetSystemMetrics(SM_CYSCREEN);
-                if (sw <= 0 || sh <= 0) return;
-
                 var abd = new APPBARDATA
                 {
                     cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA)),
@@ -872,10 +971,10 @@ namespace AuraBar
                     uEdge = atBottom ? ABE_BOTTOM : ABE_TOP,
                     rc = new RECT
                     {
-                        Left = 0,
-                        Right = sw,
-                        Top = atBottom ? (sh - reservedPhysicalPx) : 0,
-                        Bottom = atBottom ? sh : reservedPhysicalPx
+                        Left = bounds.Left,
+                        Right = bounds.Right,
+                        Top = atBottom ? (bounds.Bottom - reservedPhysicalPx) : bounds.Top,
+                        Bottom = atBottom ? bounds.Bottom : (bounds.Top + reservedPhysicalPx)
                     }
                 };
 
@@ -888,6 +987,7 @@ namespace AuraBar
                 SHAppBarMessage(ABM_SETPOS, ref abd);
                 _lastAppBarAtBottom = atBottom;
                 _lastAppBarPx = reservedPhysicalPx;
+                _lastAppBarBounds = bounds;
             }
             catch { }
         }
@@ -1036,7 +1136,7 @@ namespace AuraBar
             return 0;
         }
 
-        public static bool IsFullscreenAppActive(IntPtr ownHwnd)
+        public static bool IsFullscreenAppActive(IntPtr ownHwnd, Rectangle? targetMonitorBounds = null)
         {
             try
             {
@@ -1050,18 +1150,21 @@ namespace AuraBar
                 var cls = new StringBuilder(64);
                 GetClassName(fg, cls, cls.Capacity);
                 string c = cls.ToString();
-                if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" ||
+                if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" ||
                     c == "Windows.UI.Core.CoreWindow" || c == "XamlExplorerHostIslandWindow")
                     return false;
 
                 if (IsIconic(fg)) return false;
 
+                Rectangle fgScreen = System.Windows.Forms.Screen.FromHandle(fg).Bounds;
+                if (targetMonitorBounds.HasValue && fgScreen != targetMonitorBounds.Value)
+                    return false;
+
                 RECT r;
                 if (GetWindowRect(fg, out r))
                 {
-                    var screen = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
-                    if (r.Left <= screen.Left && r.Top <= screen.Top &&
-                        r.Right >= screen.Right && r.Bottom >= screen.Bottom)
+                    if (r.Left <= fgScreen.Left && r.Top <= fgScreen.Top &&
+                        r.Right >= fgScreen.Right && r.Bottom >= fgScreen.Bottom)
                     {
                         return true;
                     }
@@ -1206,7 +1309,7 @@ namespace AuraBar
             return null;
         }
 
-        public static bool IsDesktopObscured(IntPtr barHwnd, IntPtr hudHwnd)
+        public static bool IsDesktopObscured(IntPtr barHwnd, IntPtr hudHwnd, Rectangle? monitorBounds = null)
         {
             try
             {
@@ -1217,14 +1320,15 @@ namespace AuraBar
                 var cls = new StringBuilder(64);
                 GetClassName(fg, cls, cls.Capacity);
                 string c = cls.ToString();
-                if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd") return false;
+                if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") return false;
 
+                Rectangle bounds = monitorBounds ?? System.Windows.Forms.Screen.PrimaryScreen.Bounds;
                 RECT r;
                 if (GetWindowRect(fg, out r))
                 {
-                    int sw = System.Windows.Forms.Screen.PrimaryScreen.Bounds.Width;
-                    int sh = System.Windows.Forms.Screen.PrimaryScreen.Bounds.Height;
-                    if (r.Width >= (int)(sw * 0.92) && r.Height >= (int)(sh * 0.85))
+                    var winRect = new Rectangle(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+                    if (!bounds.IntersectsWith(winRect)) return false;
+                    if (r.Width >= (int)(bounds.Width * 0.92) && r.Height >= (int)(bounds.Height * 0.85))
                         return true;
                 }
             }
@@ -1232,7 +1336,7 @@ namespace AuraBar
             return false;
         }
 
-        public static bool IsWindowOverlappingBarEdge(IntPtr barHwnd, IntPtr hudHwnd, bool atBottom, int barZonePx)
+        public static bool IsWindowOverlappingBarEdge(IntPtr barHwnd, IntPtr hudHwnd, bool atBottom, int barZonePx, Rectangle? monitorBounds = null)
         {
             try
             {
@@ -1247,16 +1351,19 @@ namespace AuraBar
                 var cls = new StringBuilder(64);
                 GetClassName(fg, cls, cls.Capacity);
                 string c = cls.ToString();
-                if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "XamlExplorerHostIslandWindow")
+                if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "XamlExplorerHostIslandWindow")
                     return false;
 
+                Rectangle bounds = monitorBounds ?? System.Windows.Forms.Screen.PrimaryScreen.Bounds;
                 RECT r;
                 if (GetWindowRect(fg, out r))
                 {
-                    int sw = System.Windows.Forms.Screen.PrimaryScreen.Bounds.Width;
-                    int sh = System.Windows.Forms.Screen.PrimaryScreen.Bounds.Height;
-                    if (r.Right <= 10 || r.Left >= sw - 10) return false;
-                    return atBottom ? (r.Bottom >= sh - barZonePx) : (r.Top <= barZonePx);
+                    if (r.Right <= bounds.Left + 10 || r.Left >= bounds.Right - 10 ||
+                        r.Bottom <= bounds.Top + 10 || r.Top >= bounds.Bottom - 10)
+                        return false;
+                    return atBottom
+                        ? (r.Bottom >= bounds.Bottom - barZonePx && r.Top < bounds.Bottom)
+                        : (r.Top <= bounds.Top + barZonePx && r.Bottom > bounds.Top);
                 }
             }
             catch { }
@@ -1706,6 +1813,13 @@ namespace AuraBar
                 livePids.Add(pid);
                 var pi = ResolvePid(pid, hwnd);
 
+                Rectangle winBounds = Rectangle.Empty;
+                RECT wr;
+                if (GetWindowRect(hwnd, out wr))
+                    winBounds = new Rectangle(wr.Left, wr.Top, Math.Max(0, wr.Right - wr.Left), Math.Max(0, wr.Bottom - wr.Top));
+                string monDev = "";
+                try { monDev = System.Windows.Forms.Screen.FromHandle(hwnd).DeviceName ?? ""; } catch { }
+
                 result.Add(new WindowInfo
                 {
                     Handle = hwnd,
@@ -1714,7 +1828,9 @@ namespace AuraBar
                     ExePath = pi.ExePath,
                     IsActive = IsWindowOrOwnedActive(hwnd, fg),
                     IsMinimized = IsIconic(hwnd),
-                    Icon = pi.Icon
+                    Icon = pi.Icon,
+                    BoundsPx = winBounds,
+                    MonitorDeviceName = monDev
                 });
 
                 return result.Count < 30;

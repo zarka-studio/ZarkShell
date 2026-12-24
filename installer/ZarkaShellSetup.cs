@@ -18,8 +18,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Zarka Studio")]
 [assembly: AssemblyProduct("ZarkaShell")]
 [assembly: AssemblyCopyright("Copyright © 2026 Zarka Studio")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace ZarkaShellSetup
 {
@@ -60,7 +60,7 @@ namespace ZarkaShellSetup
 
     public class SetupWindow : Window
     {
-        private const string AppVersion = "1.2.0";
+        private const string AppVersion = "1.3.0";
         private static readonly string InstallDir = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZarkaShell");
         private static readonly string AppDataDir = System.IO.Path.Combine(

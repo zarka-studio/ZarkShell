@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -31,9 +32,8 @@ namespace AuraBar
         private static string _cachedWallpaperPath;
         private static string _cachedWallpaperStyle;
         private static DateTime _cachedWallpaperMtime;
+        private static readonly Dictionary<string, Bitmap> _cacheByRes = new Dictionary<string, Bitmap>();
         private static Bitmap _cachedScaledScreen;
-        private static int _cachedScreenW;
-        private static int _cachedScreenH;
         private static System.Windows.Media.Color _cachedAccent = System.Windows.Media.Color.FromRgb(220, 76, 62);
         private static bool _accentComputed;
 
@@ -41,13 +41,14 @@ namespace AuraBar
         {
             lock (_cacheLock)
             {
-                if (_cachedScaledScreen != null)
+                foreach (var kv in _cacheByRes)
                 {
-                    try { _cachedScaledScreen.Dispose(); } catch { }
-                    _cachedScaledScreen = null;
-                    _cachedWallpaperPath = null;
-                    _accentComputed = false;
+                    try { if (kv.Value != null) kv.Value.Dispose(); } catch { }
                 }
+                _cacheByRes.Clear();
+                _cachedScaledScreen = null;
+                _cachedWallpaperPath = null;
+                _accentComputed = false;
             }
         }
 
@@ -93,28 +94,38 @@ namespace AuraBar
                 try { mtime = File.GetLastWriteTimeUtc(wpPath); } catch { }
             }
 
-            if (_cachedScaledScreen != null &&
-                _cachedWallpaperPath == wpPath &&
-                _cachedWallpaperStyle == wpStyle &&
-                _cachedWallpaperMtime == mtime &&
-                _cachedScreenW == cacheW &&
-                _cachedScreenH == cacheH)
+            if (_cachedWallpaperPath != wpPath ||
+                _cachedWallpaperStyle != wpStyle ||
+                _cachedWallpaperMtime != mtime)
             {
+                foreach (var kv in _cacheByRes)
+                {
+                    try { if (kv.Value != null) kv.Value.Dispose(); } catch { }
+                }
+                _cacheByRes.Clear();
+                _cachedScaledScreen = null;
+                _cachedWallpaperPath = wpPath;
+                _cachedWallpaperStyle = wpStyle;
+                _cachedWallpaperMtime = mtime;
+                _accentComputed = false;
+            }
+
+            string resKey = cacheW + "x" + cacheH;
+            Bitmap existing;
+            if (_cacheByRes.TryGetValue(resKey, out existing) && existing != null)
+            {
+                _cachedScaledScreen = existing;
                 return;
             }
 
-            if (_cachedScaledScreen != null)
+            if (_cacheByRes.Count >= 4)
             {
-                try { _cachedScaledScreen.Dispose(); } catch { }
-                _cachedScaledScreen = null;
+                foreach (var kv in _cacheByRes)
+                {
+                    try { if (kv.Value != null) kv.Value.Dispose(); } catch { }
+                }
+                _cacheByRes.Clear();
             }
-
-            _cachedWallpaperPath = wpPath;
-            _cachedWallpaperStyle = wpStyle;
-            _cachedWallpaperMtime = mtime;
-            _cachedScreenW = cacheW;
-            _cachedScreenH = cacheH;
-            _accentComputed = false;
 
             Bitmap canvas = new Bitmap(cacheW, cacheH, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(canvas))
@@ -165,6 +176,7 @@ namespace AuraBar
                 }
             }
 
+            _cacheByRes[cacheW + "x" + cacheH] = canvas;
             _cachedScaledScreen = canvas;
         }
 
@@ -290,12 +302,16 @@ namespace AuraBar
         /// Analyzes the exact wallpaper area behind a Desktop HUD region to determine
         /// whether dark ink (for bright skies/mist) or light ink (for dark backgrounds) provides optimal harmony.
         /// </summary>
-        public static WallpaperSurfaceInfo AnalyzeRegion(double leftDip, double topDip, double widthDip, double heightDip, double dpiScaleX = 1.0, double dpiScaleY = 1.0)
+        public static WallpaperSurfaceInfo AnalyzeRegion(double leftDip, double topDip, double widthDip, double heightDip, double dpiScaleX = 1.0, double dpiScaleY = 1.0, Rectangle? monitorBoundsPx = null)
         {
             lock (_cacheLock)
             {
-            int screenW = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScaleX));
-            int screenH = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenHeight * dpiScaleY));
+            int screenW = monitorBoundsPx.HasValue
+                ? Math.Max(1, monitorBoundsPx.Value.Width)
+                : Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScaleX));
+            int screenH = monitorBoundsPx.HasValue
+                ? Math.Max(1, monitorBoundsPx.Value.Height)
+                : Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenHeight * dpiScaleY));
             EnsureWallpaperCache(screenW, screenH);
 
             var accent = ExtractWallpaperAccent(dpiScaleX, dpiScaleY);
@@ -373,7 +389,8 @@ namespace AuraBar
             double dpiScaleX,
             double dpiScaleY,
             AuraTheme theme,
-            int opacityPercent)
+            int opacityPercent,
+            Rectangle? monitorBoundsPx = null)
         {
             if (dockWidthDip < 24 || dockHeightDip < 20)
                 return theme.BarBackground;
@@ -395,8 +412,12 @@ namespace AuraBar
 
                 lock (_cacheLock)
                 {
-                    int screenW = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScaleX));
-                    int screenH = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenHeight * dpiScaleY));
+                    int screenW = monitorBoundsPx.HasValue
+                        ? Math.Max(1, monitorBoundsPx.Value.Width)
+                        : Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScaleX));
+                    int screenH = monitorBoundsPx.HasValue
+                        ? Math.Max(1, monitorBoundsPx.Value.Height)
+                        : Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenHeight * dpiScaleY));
                     EnsureWallpaperCache(screenW, screenH);
                     if (_cachedScaledScreen == null)
                         return theme.BarBackground;
