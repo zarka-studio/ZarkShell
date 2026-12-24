@@ -708,7 +708,7 @@ namespace ZarkaShellSetup
                 key.SetValue("UninstallString", "\"" + uninstallExe + "\" --uninstall");
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                key.SetValue("EstimatedSize", 512, RegistryValueKind.DWord);
+                key.SetValue("EstimatedSize", 625, RegistryValueKind.DWord);
             }
         }
 

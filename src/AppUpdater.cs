@@ -67,9 +67,11 @@ namespace AuraBar
             try
             {
                 string exePath = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
-                string installDir = Path.GetFullPath(Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZarkaShell"));
-                return exePath.StartsWith(installDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string studioDir = Path.GetFullPath(Path.Combine(localApp, "Zarka Studio", "ZarkaShell"));
+                string legacyDir = Path.GetFullPath(Path.Combine(localApp, "ZarkaShell"));
+                return exePath.StartsWith(studioDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                    || exePath.StartsWith(legacyDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
             }
             catch { return false; }
         }
