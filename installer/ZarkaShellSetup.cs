@@ -30,6 +30,7 @@ namespace ZarkaShellSetup
         {
             bool uninstallMode = false;
             bool silentMode = false;
+            bool installSilent = false;
             if (args != null)
             {
                 foreach (var a in args)
@@ -44,9 +45,19 @@ namespace ZarkaShellSetup
                     {
                         silentMode = true;
                     }
+                    else if (string.Equals(a, "--install", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(a, "/install", StringComparison.OrdinalIgnoreCase))
+                    {
+                        installSilent = true;
+                    }
                 }
             }
 
+            if (installSilent && !uninstallMode)
+            {
+                SetupWindow.RunSilentFullInstall();
+                return;
+            }
             if (silentMode && !uninstallMode)
             {
                 SetupWindow.RunSilentUpgrade();
@@ -62,10 +73,15 @@ namespace ZarkaShellSetup
     {
         private const string AppVersion = "1.3.0";
         private static readonly string InstallDir = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Zarka Studio", "ZarkaShell");
+        private static readonly string LegacyInstallDir = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZarkaShell");
         private static readonly string AppDataDir = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZarkaShell");
-        private static readonly string StartMenuLink = System.IO.Path.Combine(
+        private static readonly string StartMenuDir = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Zarka Studio");
+        private static readonly string StartMenuLink = System.IO.Path.Combine(StartMenuDir, "ZarkaShell.lnk");
+        private static readonly string LegacyStartMenuLink = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.Programs), "ZarkaShell.lnk");
         private static readonly string DesktopLink = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ZarkaShell.lnk");
@@ -244,7 +260,7 @@ namespace ZarkaShellSetup
                 });
                 infoStack.Children.Add(new TextBlock
                 {
-                    Text = "Ringan (~410 KB), 8 gaya tema (Glass & Solid), Dashboard Wallpaper, Musik SMTC, Volume Mixer, & Jadwal Sholat.",
+                    Text = "Ringan (~625 KB), Multi-Monitor Taskbar, Responsive Wallpaper HUD, Musik SMTC, Volume Mixer, & Jadwal Sholat.",
                     FontSize = 11,
                     Foreground = BrushHex("#FF94A3B8"),
                     TextWrapping = TextWrapping.Wrap,
@@ -347,11 +363,38 @@ namespace ZarkaShellSetup
             });
         }
 
+        public static void RunSilentFullInstall()
+        {
+            try
+            {
+                StopRunningProcesses();
+                CleanupLegacyInstallLocations();
+                Directory.CreateDirectory(InstallDir);
+                string targetExe = System.IO.Path.Combine(InstallDir, "ZarkaShell.exe");
+                ExtractEmbeddedPayload("ZarkaShell.exe", targetExe);
+
+                string selfPath = Assembly.GetExecutingAssembly().Location;
+                string uninstExe = System.IO.Path.Combine(InstallDir, "Uninstall.exe");
+                if (!string.Equals(System.IO.Path.GetFullPath(selfPath), System.IO.Path.GetFullPath(uninstExe), StringComparison.OrdinalIgnoreCase))
+                {
+                    try { File.Copy(selfPath, uninstExe, true); } catch { }
+                }
+
+                CreateShortcut(StartMenuLink, targetExe, "ZarkaShell — Desktop & Wallpaper Dashboard by Zarka Studio");
+                CreateShortcut(DesktopLink, targetExe, "ZarkaShell — Desktop & Wallpaper Dashboard by Zarka Studio");
+                RegisterAddRemovePrograms(targetExe, uninstExe);
+                RegisterAutoStart(targetExe);
+                LaunchDetached(targetExe);
+            }
+            catch { }
+        }
+
         public static void RunSilentUpgrade()
         {
             try
             {
                 StopRunningProcesses();
+                CleanupLegacyInstallLocations();
                 Directory.CreateDirectory(InstallDir);
                 string targetExe = System.IO.Path.Combine(InstallDir, "ZarkaShell.exe");
                 ExtractEmbeddedPayload("ZarkaShell.exe", targetExe);
@@ -374,7 +417,7 @@ namespace ZarkaShellSetup
                     }
                 }
                 catch { }
-                using (var p = Process.Start(new ProcessStartInfo(targetExe) { UseShellExecute = true })) { }
+                LaunchDetached(targetExe);
 
                 // Clean up temporary downloaded updater executable inside %APPDATA%\ZarkaShell\updates\
                 string updatesRoot = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppDataDir, "updates"));
@@ -420,6 +463,7 @@ namespace ZarkaShellSetup
                 {
                     SetStep("Menghentikan versi ZarkaShell yang sedang berjalan...", 15);
                     StopRunningProcesses();
+                    CleanupLegacyInstallLocations();
 
                     SetStep("Menyalin file aplikasi ke " + InstallDir + "...", 40);
                     Directory.CreateDirectory(InstallDir);
@@ -455,7 +499,7 @@ namespace ZarkaShellSetup
                     if (launchAfter)
                     {
                         SetStep("Menjalankan ZarkaShell...", 98);
-                        using (var p = Process.Start(new ProcessStartInfo(targetExe) { UseShellExecute = true })) { }
+                        LaunchDetached(targetExe);
                     }
                 });
 
@@ -498,6 +542,8 @@ namespace ZarkaShellSetup
 
                     SetStep("Menghapus shortcut & pendaftaran aplikasi...", 75);
                     try { if (File.Exists(StartMenuLink)) File.Delete(StartMenuLink); } catch { }
+                    try { if (File.Exists(LegacyStartMenuLink)) File.Delete(LegacyStartMenuLink); } catch { }
+                    try { if (Directory.Exists(StartMenuDir) && Directory.GetFiles(StartMenuDir).Length == 0) Directory.Delete(StartMenuDir, false); } catch { }
                     try { if (File.Exists(DesktopLink)) File.Delete(DesktopLink); } catch { }
                     try { Registry.CurrentUser.DeleteSubKeyTree(UninstallRegKey, false); } catch { }
 
@@ -572,10 +618,58 @@ namespace ZarkaShellSetup
             }
         }
 
+        private static void CleanupLegacyInstallLocations()
+        {
+            try { if (File.Exists(LegacyStartMenuLink)) File.Delete(LegacyStartMenuLink); } catch { }
+            try
+            {
+                if (Directory.Exists(LegacyInstallDir) && !string.Equals(LegacyInstallDir, InstallDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var f in new[] { "ZarkaShell.exe", "Uninstall.exe" })
+                    {
+                        string p = System.IO.Path.Combine(LegacyInstallDir, f);
+                        if (File.Exists(p)) try { File.Delete(p); } catch { }
+                    }
+                    if (Directory.GetFiles(LegacyInstallDir).Length == 0 && Directory.GetDirectories(LegacyInstallDir).Length == 0)
+                        Directory.Delete(LegacyInstallDir, false);
+                }
+            }
+            catch { }
+        }
+
+        private static void LaunchDetached(string targetExe)
+        {
+            // Prefer launching via Task Scheduler logon task so ZarkaShell runs outside any parent Job Object
+            try
+            {
+                var psiTask = new ProcessStartInfo("schtasks.exe", "/Run /TN \"ZarkaShell_InstantLogon\"")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                };
+                using (var p = Process.Start(psiTask))
+                {
+                    if (p != null && p.WaitForExit(3000) && p.ExitCode == 0) return;
+                }
+            }
+            catch { }
+
+            try
+            {
+                using (var p = Process.Start(new ProcessStartInfo("explorer.exe", "\"" + targetExe + "\"") { UseShellExecute = true })) { }
+            }
+            catch
+            {
+                try { using (var p = Process.Start(new ProcessStartInfo(targetExe) { UseShellExecute = true })) { } } catch { }
+            }
+        }
+
         private static void CreateShortcut(string lnkPath, string targetExe, string desc)
         {
             try
             {
+                string dir = System.IO.Path.GetDirectoryName(lnkPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 Type shellType = Type.GetTypeFromProgID("WScript.Shell");
                 if (shellType == null) return;
                 object shell = Activator.CreateInstance(shellType);

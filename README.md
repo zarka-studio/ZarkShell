@@ -51,7 +51,7 @@ Tekan **`Alt + Space`** dari aplikasi mana saja untuk:
 ### Opsi A — Installer Resmi (Disarankan)
 1. Buka halaman **[Releases](https://github.com/zarka-studio/ZarkShell/releases)** dan unduh **`ZarkaShell-Setup-v1.3.0-x64.exe`**.
 2. Jalankan file installer (tidak perlu hak Administrator / UAC).
-3. Selesai! ZarkaShell terpasang rapi di `%LOCALAPPDATA%\ZarkaShell`, terdaftar di **Windows Settings → Installed Apps**, lengkap dengan opsi **Uninstall** bersih.
+3. Selesai! ZarkaShell terpasang rapi di `%LOCALAPPDATA%\Zarka Studio\ZarkaShell`, muncul di folder **Start Menu → Zarka Studio**, terdaftar di **Windows Settings → Installed Apps**, lengkap dengan opsi **Uninstall** bersih.
 
 ### Opsi B — Versi Portabel (Tanpa Instalasi)
 1. Unduh **`ZarkaShell-v1.3.0-Portable-x64.zip`** dari halaman **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
