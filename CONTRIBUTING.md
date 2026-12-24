@@ -12,7 +12,7 @@ Thank you for helping improve **ZarkaShell** by **Zarka Studio**!
 
 1. Fork and clone the repository:
    ```powershell
-   git clone https://github.com/zarkasih081/ZarkShell.git
+   git clone https://github.com/zarka-studio/ZarkShell.git
    cd ZarkShell
    ```
 2. Compile `dist\ZarkaShell.exe`:

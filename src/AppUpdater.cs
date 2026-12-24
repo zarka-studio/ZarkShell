@@ -41,7 +41,7 @@ namespace AuraBar
     /// </summary>
     public static class AppUpdater
     {
-        public const string RepoOwner = "zarkasih081";
+        public const string RepoOwner = "zarka-studio";
         public const string RepoName = "ZarkShell";
         private const string LatestReleaseApi = "https://api.github.com/repos/" + RepoOwner + "/" + RepoName + "/releases/latest";
         private const string AllowedDownloadPrefix = "https://github.com/" + RepoOwner + "/" + RepoName + "/releases/download/";

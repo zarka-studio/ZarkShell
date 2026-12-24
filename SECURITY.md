@@ -23,7 +23,7 @@ If you discover a security vulnerability in ZarkaShell (such as command executio
 
 ## Binary Integrity Verification
 
-Official release binaries are distributed only on [GitHub Releases](https://github.com/zarkasih081/ZarkShell/releases) alongside `SHA256SUMS.txt`. You can verify downloaded files in PowerShell before running:
+Official release binaries are distributed only on [GitHub Releases](https://github.com/zarka-studio/ZarkShell/releases) alongside `SHA256SUMS.txt`. You can verify downloaded files in PowerShell before running:
 
 ```powershell
 Get-FileHash .\ZarkaShell-Setup-v1.2.0-x64.exe -Algorithm SHA256
