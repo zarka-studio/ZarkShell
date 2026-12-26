@@ -24,7 +24,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           .\build.ps1
 
-      - name: Run self-test suite
+      - name: Run self-test suite & localization lint
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'

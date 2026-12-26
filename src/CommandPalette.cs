@@ -259,7 +259,7 @@ namespace AuraBar
                 {
                     Glyph = "\uE775",
                     Title = "Switch Language to English",
-                    Subtitle = "Ubah seluruh antarmuka ZarkaShell ke Bahasa Inggris",
+                    Subtitle = "Ubah seluruh antarmuka ZarkaShell ke Bahasa Inggris", // l10n-ok
                     ActionLabel = "English",
                     Execute = () =>
                     {
@@ -276,7 +276,7 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE775",
-                    Title = "Ubah Bahasa ke Indonesia",
+                    Title = "Ubah Bahasa ke Indonesia", // l10n-ok
                     Subtitle = "Switch ZarkaShell interface to Bahasa Indonesia",
                     ActionLabel = "Indonesia",
                     Execute = () =>

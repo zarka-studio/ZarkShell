@@ -109,7 +109,7 @@ namespace AuraBar
         public AppConfig()
         {
             Position = "Bottom";
-            Language = "en";
+            Language = L.SystemLanguage(); // fresh installs follow the Windows display language
             BarMonitorMode = "All";
             PerMonitorWindowFilter = false;
             HudMonitorTarget = "Primary";
@@ -271,6 +271,8 @@ namespace AuraBar
                     if (cfg.Todos == null) cfg.Todos = new List<TodoItem>();
                     cfg.Todos.RemoveAll(t => t == null || string.IsNullOrWhiteSpace(t.Text));
                     if (string.IsNullOrEmpty(cfg.Position)) cfg.Position = "Bottom";
+                    // Configs written before v1.4.0 have no Language key and were Indonesian-only: keep their UI unchanged on upgrade
+                    if (!json.Contains("\"Language\"")) cfg.Language = "id";
                     cfg.Language = L.Normalize(cfg.Language);
                     cfg.BarMonitorMode = NormalizeBarMonitorMode(cfg.BarMonitorMode);
                     cfg.HudMonitorTarget = NormalizeHudMonitorTarget(cfg.HudMonitorTarget);

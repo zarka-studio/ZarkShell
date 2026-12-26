@@ -116,8 +116,14 @@ namespace AuraBar.Tests
                 var customHudCfg = tryLoadM.Invoke(null, new object[] { customHudFile, false }) as AppConfig;
                 Assert(customHudCfg != null && customHudCfg.HudScalePercent == 85 && customHudCfg.ShowHudCpuCard && !customHudCfg.ShowHudNetCard && !customHudCfg.ShowHudStorageCard,
                     "Config custom HUD: preserves HudScalePercent and per-card toggles");
-                Assert(loadedCfg != null && loadedCfg.Language == "en", "Config defaults: Language defaults to English (en)");
+                Assert(loadedCfg != null && loadedCfg.Language == "id", "Config migration: legacy config without Language stays Indonesian (id)");
+                string enJsonFile = Path.Combine(tmpDir, "lang_en.json");
+                File.WriteAllText(enJsonFile, "{\"Theme\":\"DarkGlass\",\"Language\":\"en\",\"MinimalBarMigrated\":true}");
+                var enCfg = tryLoadM.Invoke(null, new object[] { enJsonFile, false }) as AppConfig;
+                Assert(enCfg != null && enCfg.Language == "en", "Config migration: explicit Language=en is preserved");
                 Assert(L.Normalize("") == "en" && L.Normalize("id") == "id", "Localization: defaults to en and preserves id");
+                Assert(L.DetectLanguage("id-ID") == "id" && L.DetectLanguage("en-US") == "en" && L.DetectLanguage("fr-FR") == "en" && L.DetectLanguage("") == "en",
+                    "Localization: fresh install follows Windows display language");
                 L.SetLanguage("id");
                 Assert(SystemMonitor.TranslateWeatherCondition("Light rain shower") == "Hujan Ringan", "Weather copy (ID): translates Light rain shower to Hujan Ringan");
                 L.SetLanguage("en");

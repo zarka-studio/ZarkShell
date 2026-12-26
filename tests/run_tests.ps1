@@ -64,3 +64,6 @@ try {
 } finally {
     Remove-Item $outExe -Force -ErrorAction SilentlyContinue
 }
+
+& (Join-Path $testDir "check_localization.ps1")
+if ($LASTEXITCODE -ne 0) { throw "Localization lint failed ($LASTEXITCODE)" }

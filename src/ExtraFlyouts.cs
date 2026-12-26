@@ -1326,7 +1326,7 @@ namespace AuraBar
 
         private static bool IsBuiltinLabel(string s)
         {
-            string[] names = { "Unduhan", "Downloads", "Browser", "Terminal", "Cuplik", "Snip", "Setelan", "Settings", "Kunci", "Lock" };
+            string[] names = { "Unduhan", "Downloads", "Browser", "Terminal", "Cuplik", "Snip", "Setelan", "Settings", "Kunci", "Lock" }; // l10n-ok
             return names.Any(n => string.Equals(n, s.Trim(), StringComparison.OrdinalIgnoreCase));
         }
 

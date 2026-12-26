@@ -30,6 +30,21 @@ namespace AuraBar
             return "en";
         }
 
+        /// <summary>Maps a Windows culture name (e.g. "id-ID", "en-US") to a supported UI language code.</summary>
+        public static string DetectLanguage(string cultureName)
+        {
+            if (string.IsNullOrWhiteSpace(cultureName)) return "en";
+            string s = cultureName.Trim().ToLowerInvariant();
+            return (s == "id" || s.StartsWith("id-") || s.StartsWith("id_")) ? "id" : "en";
+        }
+
+        /// <summary>UI language that matches the current Windows display language.</summary>
+        public static string SystemLanguage()
+        {
+            try { return DetectLanguage(CultureInfo.CurrentUICulture.Name); }
+            catch { return "en"; }
+        }
+
         public static void SetLanguage(string lang)
         {
             CurrentLang = Normalize(lang);
