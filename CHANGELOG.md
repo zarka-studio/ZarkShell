@@ -1,5 +1,12 @@
 # Changelog — ZarkaShell by Zarka Studio
 
+## v1.4.1 (2026-12-26)
+Upgrade-safe language migration and automated localization regression guard.
+
+### Fixes & Quality Gates
+- **Smooth Language Migration on Upgrade:** Legacy pre-v1.4.0 configs without a `Language` key automatically preserve Bahasa Indonesia (`id`) on upgrade instead of abruptly switching to English, while fresh installations follow the Windows display language (`id-ID` → Indonesian, others → English).
+- **Automated Localization Lint (`tests/check_localization.ps1`):** Added a static UI string check integrated into `tests/run_tests.ps1` and GitHub Actions CI to prevent untranslated UI strings from slipping into future releases.
+
 ## v1.4.0 (2026-12-26)
 Major UX clarity, layout precision, bilingual localization (English default + Bahasa Indonesia), modular customization, and streamlined focus as a pure desktop shell.
 

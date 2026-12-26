@@ -14,8 +14,8 @@ using System.Windows.Threading;
 [assembly: AssemblyCompany("Zarka Studio")]
 [assembly: AssemblyProduct("ZarkaShell")]
 [assembly: AssemblyCopyright("Copyright © Zarka Studio")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.4.1.0")]
+[assembly: AssemblyFileVersion("1.4.1.0")]
 
 namespace AuraBar
 {

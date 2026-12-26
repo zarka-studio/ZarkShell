@@ -47,12 +47,12 @@ Built-in **English (default) & Bahasa Indonesia** live language switching across
 > **Easiest way:** Download the ready-to-run build from **[GitHub Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
 
 ### Option A — Official Installer (Recommended)
-1. Download **`ZarkaShell-Setup-v1.4.0-x64.exe`** from **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
+1. Download **`ZarkaShell-Setup-v1.4.1-x64.exe`** from **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
 2. Run the installer (no Administrator / UAC prompt required).
 3. Installs cleanly to `%LOCALAPPDATA%\Zarka Studio\ZarkaShell`, adds Start Menu shortcuts, registers in **Windows Settings → Installed Apps**, and restores the native Windows taskbar cleanly if uninstalled.
 
 ### Option B — Portable Build (No Installation)
-1. Download **`ZarkaShell-v1.4.0-Portable-x64.zip`** from **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
+1. Download **`ZarkaShell-v1.4.1-Portable-x64.zip`** from **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
 2. Extract anywhere and run **`ZarkaShell.exe`**.
 
 > **Windows SmartScreen Note:** Because this open-source app is not signed with a paid EV certificate, Windows SmartScreen may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway**, or verify the file hash against `SHA256SUMS.txt`, or compile directly from source below.
@@ -86,7 +86,7 @@ cd ZarkShell
   ```bat
   powershell -ExecutionPolicy Bypass -File .\build.ps1
   ```
-- **Run Self-Test Suite (44 isolated unit tests):**
+- **Run Self-Test Suite & Localization Lint (46 isolated unit tests):**
   ```bat
   powershell -ExecutionPolicy Bypass -File .\tests\run_tests.ps1
   ```

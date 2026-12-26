@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 $projDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$version = "1.4.0"
+$version = "1.4.1"
 $fw = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319"
 $csc = "$fw\csc.exe"
 $wpf = "$fw\WPF"

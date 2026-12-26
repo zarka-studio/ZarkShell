@@ -18,8 +18,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Zarka Studio")]
 [assembly: AssemblyProduct("ZarkaShell")]
 [assembly: AssemblyCopyright("Copyright © 2026 Zarka Studio")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.4.1.0")]
+[assembly: AssemblyFileVersion("1.4.1.0")]
 
 namespace ZarkaShellSetup
 {
@@ -71,7 +71,7 @@ namespace ZarkaShellSetup
 
     public class SetupWindow : Window
     {
-        private const string AppVersion = "1.4.0";
+        private const string AppVersion = "1.4.1";
         private static readonly string InstallDir = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Zarka Studio", "ZarkaShell");
         private static readonly string LegacyInstallDir = System.IO.Path.Combine(
