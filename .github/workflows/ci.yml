@@ -1,4 +1,4 @@
-name: Build & Test ZarkaShell
+name: Build, Test & Release ZarkaShell
 
 on:
   push:
@@ -47,3 +47,55 @@ jobs:
             release\ZarkaShell-*-Portable-x64.zip
             release\SHA256SUMS.txt
           if-no-files-found: error
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-and-test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: zarkashell-release
+          path: release
+
+      - name: Publish GitHub Release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:TAG_NAME
+          $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
+
+          # Extract section for this tag from CHANGELOG.md if present
+          $notes = "Release $tag of ZarkaShell by Zarka Studio.`r`n`r`nIncludes SHA-256 verified Installer (--silent upgrade supported) and Portable ZIP."
+          if (Test-Path "CHANGELOG.md") {
+            $lines = Get-Content "CHANGELOG.md"
+            $escaped = [regex]::Escape($tag)
+            $start = -1
+            $end = $lines.Count
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+              if ($start -lt 0 -and $lines[$i] -match "^##\s+$escaped\b") {
+                $start = $i + 1
+              } elseif ($start -ge 0 -and $lines[$i] -match "^##\s+v") {
+                $end = $i
+                break
+              }
+            }
+            if ($start -ge 0 -and $end -gt $start) {
+              $notes = ($lines[$start..($end - 1)] -join "`r`n").Trim()
+            }
+          }
+          [System.IO.File]::WriteAllText($notesFile, $notes, (New-Object System.Text.UTF8Encoding($false)))
+
+          $assets = Get-ChildItem -LiteralPath "release" -File | ForEach-Object { $_.FullName }
+          if ($assets.Count -lt 3) { throw "Expected 3 release assets, found $($assets.Count)" }
+
+          gh release create $tag @assets --title "ZarkaShell $tag" --notes-file $notesFile --verify-tag
