@@ -32,6 +32,7 @@ namespace AuraBar
     public class AppConfig
     {
         public string Position { get; set; }
+        public string Language { get; set; } // "id" (Indonesia) or "en" (English)
         public string BarMonitorMode { get; set; } // "All", "Primary", "FollowCursor", "Monitor:<DeviceName>"
         public bool PerMonitorWindowFilter { get; set; }
         public string HudMonitorTarget { get; set; } // "Primary", "FollowBar", "Monitor:<DeviceName>"
@@ -70,12 +71,17 @@ namespace AuraBar
         public bool ShowDesktopWidget { get; set; }
         public bool DesktopWidgetLocked { get; set; }
         public string HudLayoutPreset { get; set; } // "Standard", "Minimal", "Work", "System"
+        public int HudScalePercent { get; set; }    // 80..115 (85=Kecil, 100=Sedang, 112=Besar)
         public bool ShowHudShortcutsShelf { get; set; }
         public bool ShowHudDeckRail { get; set; }
         public int DefaultHudPage { get; set; } // 0=Home, 1=Planner, 2=System
         public bool ShowHudWeather { get; set; }
         public bool ShowHudMedia { get; set; }
         public bool ShowHudStats { get; set; }
+        public bool ShowHudCpuCard { get; set; }
+        public bool ShowHudRamCard { get; set; }
+        public bool ShowHudNetCard { get; set; }
+        public bool ShowHudStorageCard { get; set; }
         public bool ShowHudAgenda { get; set; }
         public bool ShowPrayerTimes { get; set; }
         public int DesktopWidgetLeft { get; set; }   // -1 = default corner
@@ -103,6 +109,7 @@ namespace AuraBar
         public AppConfig()
         {
             Position = "Bottom";
+            Language = "en";
             BarMonitorMode = "All";
             PerMonitorWindowFilter = false;
             HudMonitorTarget = "Primary";
@@ -141,14 +148,19 @@ namespace AuraBar
             ShowDesktopWidget = true;
             DesktopWidgetLocked = true;
             HudLayoutPreset = "Standard";
+            HudScalePercent = 100;
             ShowHudShortcutsShelf = true;
             ShowHudDeckRail = true;
             DefaultHudPage = 0;
             ShowHudWeather = true;
             ShowHudMedia = true;
             ShowHudStats = true;
+            ShowHudCpuCard = true;
+            ShowHudRamCard = true;
+            ShowHudNetCard = true;
+            ShowHudStorageCard = true;
             ShowHudAgenda = true;
-            ShowPrayerTimes = true;
+            ShowPrayerTimes = IsIndonesianRegion();
             DesktopWidgetLeft = -1;
             DesktopWidgetTop = -1;
 
@@ -170,6 +182,17 @@ namespace AuraBar
             PinnedApps = new List<PinnedAppItem>();
             DesktopShortcuts = new List<DeckShortcutItem>();
             Todos = new List<TodoItem>();
+        }
+
+        private static bool IsIndonesianRegion()
+        {
+            try
+            {
+                if (System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("id", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                return string.Equals(System.Globalization.RegionInfo.CurrentRegion.TwoLetterISORegionName, "ID", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
         }
     }
 
@@ -209,7 +232,7 @@ namespace AuraBar
             fresh.DesktopShortcuts = GetDefaultDeckShortcuts();
             fresh.Todos = new List<TodoItem>
             {
-                new TodoItem { Text = "Klik lingkaran ini untuk menandai selesai", Done = false, DateKey = DateTime.Today.ToString("yyyy-MM-dd") }
+                new TodoItem { Text = L.T("Klik lingkaran ini untuk menandai selesai", "Click the circle to mark this task done"), Done = false, DateKey = DateTime.Today.ToString("yyyy-MM-dd") }
             };
             Save(fresh);
             return fresh;
@@ -248,6 +271,7 @@ namespace AuraBar
                     if (cfg.Todos == null) cfg.Todos = new List<TodoItem>();
                     cfg.Todos.RemoveAll(t => t == null || string.IsNullOrWhiteSpace(t.Text));
                     if (string.IsNullOrEmpty(cfg.Position)) cfg.Position = "Bottom";
+                    cfg.Language = L.Normalize(cfg.Language);
                     cfg.BarMonitorMode = NormalizeBarMonitorMode(cfg.BarMonitorMode);
                     cfg.HudMonitorTarget = NormalizeHudMonitorTarget(cfg.HudMonitorTarget);
                     cfg.HudLayoutPreset = NormalizeHudLayoutPreset(cfg.HudLayoutPreset);
@@ -272,12 +296,17 @@ namespace AuraBar
                     if (!json.Contains("ShowTaskView")) cfg.ShowTaskView = true;
                     if (!json.Contains("ShowDesktopWidget")) { cfg.ShowDesktopWidget = true; cfg.DesktopWidgetLeft = -1; cfg.DesktopWidgetTop = -1; }
                     if (!json.Contains("DesktopWidgetLocked")) cfg.DesktopWidgetLocked = true;
+                    if (!json.Contains("\"HudScalePercent\"") || cfg.HudScalePercent < 80 || cfg.HudScalePercent > 115) cfg.HudScalePercent = 100;
                     if (!json.Contains("ShowHudShortcutsShelf")) cfg.ShowHudShortcutsShelf = true;
                     if (!json.Contains("ShowHudDeckRail")) cfg.ShowHudDeckRail = true;
                     if (cfg.DefaultHudPage < 0 || cfg.DefaultHudPage > 2) cfg.DefaultHudPage = 0;
                     if (!json.Contains("ShowHudWeather")) cfg.ShowHudWeather = true;
                     if (!json.Contains("ShowHudMedia")) cfg.ShowHudMedia = true;
                     if (!json.Contains("ShowHudStats")) cfg.ShowHudStats = true;
+                    if (!json.Contains("ShowHudCpuCard")) cfg.ShowHudCpuCard = true;
+                    if (!json.Contains("ShowHudRamCard")) cfg.ShowHudRamCard = true;
+                    if (!json.Contains("ShowHudNetCard")) cfg.ShowHudNetCard = true;
+                    if (!json.Contains("ShowHudStorageCard")) cfg.ShowHudStorageCard = true;
                     if (!json.Contains("ShowHudAgenda")) cfg.ShowHudAgenda = true;
                     if (!json.Contains("ShowPrayerTimes")) cfg.ShowPrayerTimes = true;
                     if (!json.Contains("AutoBatterySaver")) cfg.AutoBatterySaver = true;
@@ -287,7 +316,8 @@ namespace AuraBar
                     if (!json.Contains("WorkEndHour") || cfg.WorkEndHour < 0 || cfg.WorkEndHour > 23) cfg.WorkEndHour = 17;
 
                     // One-time migration from v5 cluttered bar -> v6 clean Monolith bar + Permanent Wallpaper HUD
-                    if (!json.Contains("MinimalBarMigrated") || !cfg.MinimalBarMigrated)
+                    bool isLiveConfig = string.Equals(Path.GetFullPath(path), Path.GetFullPath(ConfigPath), StringComparison.OrdinalIgnoreCase);
+                    if (isLiveConfig && (!json.Contains("MinimalBarMigrated") || !cfg.MinimalBarMigrated))
                     {
                         cfg.ShowWeather = false;
                         cfg.ShowMedia = false;
@@ -314,7 +344,7 @@ namespace AuraBar
                     if (cfg.RecentCommands == null) cfg.RecentCommands = new List<string>();
                     string todayKey = DateTime.Today.ToString("yyyy-MM-dd");
                     if (cfg.ScreenTimeDate != todayKey) { cfg.ScreenTimeDate = todayKey; cfg.ScreenTimeSeconds = 0; }
-                    if (healedGlyphs) Save(cfg);
+                    if (healedGlyphs && isLiveConfig) Save(cfg);
                     return cfg;
                 }
             }
@@ -537,6 +567,7 @@ namespace AuraBar
                 if (loaded == null || string.IsNullOrEmpty(loaded.Theme)) return false;
 
                 targetCfg.Position = (string.IsNullOrEmpty(loaded.Position) || loaded.Position != "Top") ? "Bottom" : "Top";
+                if (!string.IsNullOrWhiteSpace(loaded.Language)) targetCfg.Language = L.Normalize(loaded.Language);
                 targetCfg.BarMonitorMode = NormalizeBarMonitorMode(loaded.BarMonitorMode);
                 targetCfg.PerMonitorWindowFilter = loaded.PerMonitorWindowFilter;
                 targetCfg.HudMonitorTarget = NormalizeHudMonitorTarget(loaded.HudMonitorTarget);
@@ -569,6 +600,7 @@ namespace AuraBar
                 targetCfg.ShowDesktopWidget = loaded.ShowDesktopWidget;
                 targetCfg.DesktopWidgetLocked = loaded.DesktopWidgetLocked;
                 targetCfg.HudLayoutPreset = NormalizeHudLayoutPreset(loaded.HudLayoutPreset);
+                targetCfg.HudScalePercent = (loaded.HudScalePercent >= 80 && loaded.HudScalePercent <= 115) ? loaded.HudScalePercent : 100;
                 targetCfg.ShowHudShortcutsShelf = loaded.ShowHudShortcutsShelf;
                 targetCfg.ShowHudDeckRail = loaded.ShowHudDeckRail;
                 targetCfg.DefaultHudPage = Math.Max(0, Math.Min(2, loaded.DefaultHudPage));
@@ -577,6 +609,10 @@ namespace AuraBar
                 targetCfg.ShowHudWeather = loaded.ShowHudWeather;
                 targetCfg.ShowHudMedia = loaded.ShowHudMedia;
                 targetCfg.ShowHudStats = loaded.ShowHudStats;
+                targetCfg.ShowHudCpuCard = !json.Contains("ShowHudCpuCard") || loaded.ShowHudCpuCard;
+                targetCfg.ShowHudRamCard = !json.Contains("ShowHudRamCard") || loaded.ShowHudRamCard;
+                targetCfg.ShowHudNetCard = !json.Contains("ShowHudNetCard") || loaded.ShowHudNetCard;
+                targetCfg.ShowHudStorageCard = !json.Contains("ShowHudStorageCard") || loaded.ShowHudStorageCard;
                 targetCfg.ShowHudAgenda = loaded.ShowHudAgenda;
                 targetCfg.ShowPrayerTimes = loaded.ShowPrayerTimes;
                 targetCfg.AutoBatterySaver = loaded.AutoBatterySaver;
@@ -664,12 +700,12 @@ namespace AuraBar
         {
             return new List<DeckShortcutItem>
             {
-                new DeckShortcutItem { Label = "Unduhan", Glyph = "\uE896", AccentHex = "#F59E0B", Target = "downloads" },
+                new DeckShortcutItem { Label = L.T("Unduhan", "Downloads"), Glyph = "\uE896", AccentHex = "#F59E0B", Target = "downloads" },
                 new DeckShortcutItem { Label = "Browser", Glyph = "\uE774", AccentHex = "#38BDF8", Target = "browser" },
                 new DeckShortcutItem { Label = "Terminal", Glyph = "\uE756", AccentHex = "#34D399", Target = "terminal" },
-                new DeckShortcutItem { Label = "Cuplik", Glyph = "\uE722", AccentHex = "#EC4899", Target = "snip" },
-                new DeckShortcutItem { Label = "Setelan", Glyph = "\uE713", AccentHex = "#A78BFA", Target = "settings" },
-                new DeckShortcutItem { Label = "Kunci", Glyph = "\uE72E", AccentHex = "#60A5FA", Target = "lock" }
+                new DeckShortcutItem { Label = L.T("Cuplik", "Snip"), Glyph = "\uE722", AccentHex = "#EC4899", Target = "snip" },
+                new DeckShortcutItem { Label = L.T("Setelan", "Settings"), Glyph = "\uE713", AccentHex = "#A78BFA", Target = "settings" },
+                new DeckShortcutItem { Label = L.T("Kunci", "Lock"), Glyph = "\uE72E", AccentHex = "#60A5FA", Target = "lock" }
             };
         }
     }

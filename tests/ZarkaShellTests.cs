@@ -26,10 +26,14 @@ namespace AuraBar.Tests
 
         public static int Main()
         {
+            // Keep self-tests completely isolated from live %APPDATA%\ZarkaShell files
+            Log.Enabled = false;
+            ClipboardHistoryStore.PersistToDisk = false;
+            FileShelfStore.PersistToDisk = false;
+
             Console.WriteLine("=== ZarkaShell Self-Test Suite ===");
             TestUpdater();
             TestConfigSecurityAndRecovery();
-            TestJunkCleanerSecurity();
             TestMonitorAndSensors();
             TestClipboardAndFileShelf();
             Console.WriteLine(string.Format("=== Results: {0} passed, {1} failed ===", _passed, _failed));
@@ -102,6 +106,28 @@ namespace AuraBar.Tests
 
                 var loadedCfg = tryLoadM.Invoke(null, new object[] { backupFile, false }) as AppConfig;
                 Assert(loadedCfg != null && loadedCfg.Theme == "DarkGlass", "Config recovery: valid JSON loads cleanly");
+                Assert(loadedCfg != null && loadedCfg.HudScalePercent == 100, "Config defaults: HudScalePercent defaults to 100");
+                Assert(loadedCfg != null && loadedCfg.ShowHudCpuCard && loadedCfg.ShowHudRamCard && loadedCfg.ShowHudNetCard && loadedCfg.ShowHudStorageCard,
+                    "Config defaults: modular HUD stat cards default to true");
+
+                string customHudJson = "{\"Theme\":\"DarkGlass\",\"HudScalePercent\":85,\"ShowHudCpuCard\":true,\"ShowHudRamCard\":true,\"ShowHudNetCard\":false,\"ShowHudStorageCard\":false,\"MinimalBarMigrated\":true}";
+                string customHudFile = Path.Combine(tmpDir, "hud_custom.json");
+                File.WriteAllText(customHudFile, customHudJson);
+                var customHudCfg = tryLoadM.Invoke(null, new object[] { customHudFile, false }) as AppConfig;
+                Assert(customHudCfg != null && customHudCfg.HudScalePercent == 85 && customHudCfg.ShowHudCpuCard && !customHudCfg.ShowHudNetCard && !customHudCfg.ShowHudStorageCard,
+                    "Config custom HUD: preserves HudScalePercent and per-card toggles");
+                Assert(loadedCfg != null && loadedCfg.Language == "en", "Config defaults: Language defaults to English (en)");
+                Assert(L.Normalize("") == "en" && L.Normalize("id") == "id", "Localization: defaults to en and preserves id");
+                L.SetLanguage("id");
+                Assert(SystemMonitor.TranslateWeatherCondition("Light rain shower") == "Hujan Ringan", "Weather copy (ID): translates Light rain shower to Hujan Ringan");
+                L.SetLanguage("en");
+                Assert(L.IsEn && L.T("Beranda", "Home") == "Home", "Localization (EN): switches text to English");
+                Assert(SystemMonitor.TranslateWeatherCondition("Light rain shower") == "Light Rain", "Weather copy (EN): translates Light rain shower to Light Rain");
+                Assert(L.PrayerDisplayName("Subuh") == "Fajr" && L.PrayerDisplayName("Isya") == "Isha", "Localization (EN): maps prayer names");
+                Assert(L.DeckDefaultLabel("Unduhan", "downloads") == "Downloads" && L.DeckDefaultLabel("Kunci", "lock") == "Lock", "Localization (EN): maps built-in deck tile labels");
+                L.SetLanguage("id");
+                Assert(!L.IsEn && L.T("Beranda", "Home") == "Beranda", "Localization (ID): switches text back to Indonesian");
+                L.SetLanguage("en");
 
                 // Test ImportFromFile sanitization logic on an isolated AppConfig instance
                 // Note: ImportFromFile calls Save(targetCfg), so test validator helpers directly to keep live %APPDATA% untouched!
@@ -113,28 +139,6 @@ namespace AuraBar.Tests
             {
                 try { Directory.Delete(tmpDir, true); } catch { }
             }
-        }
-
-        private static void TestJunkCleanerSecurity()
-        {
-            var cats = JunkCleaner.GetCategories();
-            Assert(cats.Count >= 7, "JunkCleaner: exposes expected categories");
-            foreach (var c in cats)
-            {
-                if (c.Paths == null) continue;
-                foreach (var p in c.Paths)
-                {
-                    Assert(!string.Equals(p.TrimEnd('\\'), @"C:\Windows\System32", StringComparison.OrdinalIgnoreCase),
-                        "JunkCleaner path safety (" + c.Id + "): never targets System32");
-                }
-            }
-
-            Assert(JunkCleaner.RunElevatedCli(new[] { "--clean-admin" }) == 1, "JunkCleaner CLI: rejects missing args");
-            Assert(JunkCleaner.RunElevatedCli(new[] { "--clean-admin", "user_temp", @"C:\Windows\System32\evil.txt" }) == 2,
-                "JunkCleaner CLI: rejects output outside TEMP");
-            Assert(JunkCleaner.RunElevatedCli(new[] { "--clean-admin", "user_temp", Path.Combine(Path.GetTempPath(), "not_allowed.txt") }) == 2,
-                "JunkCleaner CLI: rejects invalid filename prefix");
-            Assert(JunkCleaner.FormatSize(1536) == "1.5 KB", "JunkCleaner: FormatSize formats KB accurately");
         }
 
         private static void TestMonitorAndSensors()
@@ -159,6 +163,12 @@ namespace AuraBar.Tests
             for (int i = 0; i < 25; i++) ClipboardHistoryStore.AddText(clips, "item_" + i);
             Assert(clips.Exists(x => x.Pinned && x.Text == "hello zarkashell"), "ClipboardHistory: pinned item survives trim");
             Assert(clips.Count <= 21, "ClipboardHistory: caps unpinned items");
+
+            var imgClips = new List<ClipboardEntry>();
+            for (int i = 0; i < 10; i++)
+                imgClips.Add(new ClipboardEntry { Id = "img" + i, IsImage = true, ImageBase64 = "AA==", Pinned = false });
+            ClipboardHistoryStore.TrimAndSort(imgClips);
+            Assert(imgClips.Count == 5, "ClipboardHistory: caps unpinned images to 5");
 
             string tmp = Path.Combine(Path.GetTempPath(), "zarka_shelf_" + Guid.NewGuid().ToString("N") + ".txt");
             File.WriteAllText(tmp, "test");

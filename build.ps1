@@ -21,6 +21,7 @@ foreach ($procName in @("ZarkaShell", "AuraBar")) {
 }
 
 $sources = @(
+    (Join-Path $projDir "src\Localization.cs"),
     (Join-Path $projDir "src\Config.cs"),
     (Join-Path $projDir "src\ClipboardManager.cs"),
     (Join-Path $projDir "src\NativeMethods.cs"),
@@ -29,7 +30,6 @@ $sources = @(
     (Join-Path $projDir "src\WallpaperStudio.cs"),
     (Join-Path $projDir "src\AppUpdater.cs"),
     (Join-Path $projDir "src\SystemMonitor.cs"),
-    (Join-Path $projDir "src\JunkCleaner.cs"),
     (Join-Path $projDir "src\Themes.cs"),
     (Join-Path $projDir "src\WindowPreviewPopup.cs"),
     (Join-Path $projDir "src\FlyoutWindows.cs"),

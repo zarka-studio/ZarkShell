@@ -36,27 +36,11 @@ namespace AuraBar
         private readonly Action _onOpenMixer;
         private readonly Action _onOpenPrayer;
         private readonly Action _onCheckUpdates;
-        private readonly Action _onOpenJunkCleaner;
         private readonly Action _onOpenFileShelf;
         private readonly TextBox _inputBox;
         private readonly StackPanel _resultsPanel;
         private List<CommandSuggestion> _currentItems = new List<CommandSuggestion>();
         private int _selectedIndex = 0;
-
-        // Static approximate rates (IDR base) for instant offline conversion
-        private static readonly Dictionary<string, double> CurrencyToUsd = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
-        {
-            { "usd", 1.0 },
-            { "idr", 1.0 / 16200.0 },
-            { "rp", 1.0 / 16200.0 },
-            { "eur", 1.08 },
-            { "gbp", 1.27 },
-            { "jpy", 1.0 / 152.0 },
-            { "sgd", 0.74 },
-            { "myr", 0.225 },
-            { "aud", 0.65 },
-            { "krw", 1.0 / 1380.0 }
-        };
 
         private static readonly Dictionary<string, Tuple<string, double>> CityTimeOffsets = new Dictionary<string, Tuple<string, double>>(StringComparer.OrdinalIgnoreCase)
         {
@@ -78,7 +62,7 @@ namespace AuraBar
             { "sydney", Tuple.Create("Sydney (AEDT)", 11.0) }
         };
 
-        public CommandPaletteFlyout(AuraTheme theme, AppConfig cfg, SystemMonitor monitor, Action onApplySettings, Action<string> onToast, Action onOpenClipboard = null, Action onOpenTimer = null, Action onPeekTray = null, Action onOpenMixer = null, Action onOpenPrayer = null, Action onCheckUpdates = null, Action onOpenJunkCleaner = null, Action onOpenFileShelf = null)
+        public CommandPaletteFlyout(AuraTheme theme, AppConfig cfg, SystemMonitor monitor, Action onApplySettings, Action<string> onToast, Action onOpenClipboard = null, Action onOpenTimer = null, Action onPeekTray = null, Action onOpenMixer = null, Action onOpenPrayer = null, Action onCheckUpdates = null, Action onOpenFileShelf = null)
             : base(theme, 400, 495)
         {
             _cfg = cfg;
@@ -91,7 +75,6 @@ namespace AuraBar
             _onOpenMixer = onOpenMixer;
             _onOpenPrayer = onOpenPrayer;
             _onCheckUpdates = onCheckUpdates;
-            _onOpenJunkCleaner = onOpenJunkCleaner;
             _onOpenFileShelf = onOpenFileShelf;
 
             var stack = new StackPanel();
@@ -228,7 +211,8 @@ namespace AuraBar
                 return;
             }
 
-            // 1. Smart Dock Natural Commands
+            // 1. Smart Dock Natural Commands + Language switch
+            TryAddLanguageCommands(q);
             TryAddDockCommands(q);
 
             // 2. Live Weather inside Search ("weather", "cuaca", "cuaca bandung")
@@ -254,9 +238,9 @@ namespace AuraBar
             _currentItems.Add(new CommandSuggestion
             {
                 Glyph = "\uE774",
-                Title = "Cari di Google: \"" + q + "\"",
-                Subtitle = "Buka pencarian web di browser",
-                ActionLabel = "Cari",
+                Title = L.T("Cari di Google: \"", "Search Google: \"") + q + "\"",
+                Subtitle = L.T("Buka pencarian web di browser", "Open web search in browser"),
+                ActionLabel = L.T("Cari", "Search"),
                 Execute = () =>
                 {
                     try { Process.Start(new ProcessStartInfo("https://www.google.com/search?q=" + Uri.EscapeDataString(q)) { UseShellExecute = true }); } catch { }
@@ -264,6 +248,47 @@ namespace AuraBar
             });
 
             RedrawSuggestionList();
+        }
+
+        private void TryAddLanguageCommands(string q)
+        {
+            string low = (q ?? "").Trim().ToLowerInvariant();
+            if (low.Contains("english") || low.Contains("inggris") || low == "en" || low == "lang en")
+            {
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE775",
+                    Title = "Switch Language to English",
+                    Subtitle = "Ubah seluruh antarmuka ZarkaShell ke Bahasa Inggris",
+                    ActionLabel = "English",
+                    Execute = () =>
+                    {
+                        _cfg.Language = "en";
+                        L.SetLanguage("en");
+                        ConfigManager.Save(_cfg);
+                        if (_onApplySettings != null) _onApplySettings();
+                        if (_onToast != null) _onToast("Language switched to English");
+                    }
+                });
+            }
+            if (low.Contains("indonesia") || low.Contains("indo") || low == "id" || low == "lang id" || low.Contains("bahasa"))
+            {
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE775",
+                    Title = "Ubah Bahasa ke Indonesia",
+                    Subtitle = "Switch ZarkaShell interface to Bahasa Indonesia",
+                    ActionLabel = "Indonesia",
+                    Execute = () =>
+                    {
+                        _cfg.Language = "id";
+                        L.SetLanguage("id");
+                        ConfigManager.Save(_cfg);
+                        if (_onApplySettings != null) _onApplySettings();
+                        if (_onToast != null) _onToast("Bahasa diubah ke Indonesia");
+                    }
+                });
+            }
         }
 
         private void TryAddWeatherMatch(string q)
@@ -281,15 +306,15 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE753",
-                    Title = "Atur Lokasi Cuaca: " + cCopy,
-                    Subtitle = "Perbarui kartu cuaca di dock ke kota " + cCopy,
-                    ActionLabel = "Atur",
+                    Title = L.T("Atur Lokasi Cuaca: ", "Set Weather City: ") + cCopy,
+                    Subtitle = L.T("Perbarui kartu cuaca di dock ke kota ", "Update weather card to ") + cCopy,
+                    ActionLabel = L.T("Atur", "Set"),
                     Execute = () =>
                     {
                         _cfg.WeatherCity = cCopy;
                         ConfigManager.Save(_cfg);
                         _monitor.RefreshWeatherIfNeeded(cCopy, true);
-                        if (_onToast != null) _onToast("☁ Lokasi cuaca: " + cCopy);
+                        if (_onToast != null) _onToast(L.T("☁ Lokasi cuaca: ", "☁ Weather city: ") + cCopy);
                     }
                 });
             }
@@ -299,13 +324,13 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE753",
-                    Title = w.TempC + " · " + w.Condition + " (" + w.City + ")",
-                    Subtitle = (string.IsNullOrEmpty(w.HighLow) ? "Cuaca saat ini" : w.HighLow) + " · Ketik 'cuaca <kota>' untuk ganti kota",
-                    ActionLabel = "Refresh",
+                    Title = w.TempC + " · " + L.WeatherCondition(w.Condition) + " (" + w.City + ")",
+                    Subtitle = (string.IsNullOrEmpty(w.HighLow) ? L.T("Cuaca saat ini", "Current weather") : w.HighLow) + L.T(" · Ketik 'cuaca <kota>' untuk ganti kota", " · Type 'weather <city>' to change city"),
+                    ActionLabel = L.T("Muat Ulang", "Refresh"),
                     Execute = () =>
                     {
                         _monitor.RefreshWeatherIfNeeded(_cfg.WeatherCity, true);
-                        if (_onToast != null) _onToast("↻ Memperbarui cuaca...");
+                        if (_onToast != null) _onToast(L.T("↻ Memperbarui cuaca...", "↻ Refreshing weather..."));
                     }
                 });
             }
@@ -327,8 +352,8 @@ namespace AuraBar
                     {
                         Glyph = "\uE737",
                         Title = wTitle,
-                        Subtitle = "Sedang Berjalan (" + wProc + ") · Pindah ke jendela",
-                        ActionLabel = "Switch to",
+                        Subtitle = L.T("Sedang Berjalan (", "Running (") + wProc + L.T(") · Pindah ke jendela", ") · Switch to window"),
+                        ActionLabel = L.T("Buka", "Switch"),
                         Execute = () => NativeMethods.ToggleWindowFocus(wCopy.Handle)
                     });
                 }
@@ -337,10 +362,10 @@ namespace AuraBar
 
         private void RenderEmptyHints()
         {
-            // Recently used ("Terakhir Digunakan" — like LumaBar "Asked lately"!)
+            // Recently used
             if (_cfg.RecentCommands != null && _cfg.RecentCommands.Count > 0)
             {
-                var recTitle = UiHelpers.CreateText("Terakhir digunakan:", 11.5, Theme.Accent, FontWeights.SemiBold);
+                var recTitle = UiHelpers.CreateText(L.T("Terakhir digunakan:", "Recently used:"), 11.5, Theme.Accent, FontWeights.SemiBold);
                 recTitle.Margin = new Thickness(2, 0, 0, 6);
                 _resultsPanel.Children.Add(recTitle);
 
@@ -372,16 +397,22 @@ namespace AuraBar
                 _resultsPanel.Children.Add(recWrap);
             }
 
-            var hintTitle = UiHelpers.CreateText("Coba ketik perintah atau cari cepat:", 11.5, Theme.TextSecondary, FontWeights.SemiBold);
+            var hintTitle = UiHelpers.CreateText(L.T("Coba ketik perintah atau cari cepat:", "Try typing a command or quick search:"), 11.5, Theme.TextSecondary, FontWeights.SemiBold);
             hintTitle.Margin = new Thickness(2, 0, 0, 8);
             _resultsPanel.Children.Add(hintTitle);
 
             var chipsWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-            string[] samples = {
-                "sampah", "catppuccin", "warm paper", "nord",
-                "ram", "sholat", "mixer", "dodge",
-                "catatan ide baru", "tugas review", "12*8.5", "cuaca"
-            };
+            string[] samples = L.IsEn
+                ? new[] {
+                    "catppuccin", "warm paper", "nord", "volume 50",
+                    "prayer", "mixer", "dodge", "clipboard",
+                    "note new idea", "todo review", "12*8.5", "30 c to f"
+                }
+                : new[] {
+                    "catppuccin", "warm paper", "nord", "volume 50",
+                    "sholat", "mixer", "dodge", "clipboard",
+                    "catatan ide baru", "tugas review", "12*8.5", "cuaca"
+                };
             foreach (var sample in samples)
             {
                 string sCopy = sample;
@@ -408,7 +439,7 @@ namespace AuraBar
             }
             _resultsPanel.Children.Add(chipsWrap);
 
-            var tip = UiHelpers.CreateText("Tips: Ketik nama aplikasi (vsc, chrome), file di Downloads/Documents, matematika, mata uang, zona waktu, atau perintah gaya dock.", 11, Theme.TextSecondary);
+            var tip = UiHelpers.CreateText(L.T("Tips: Ketik nama aplikasi (vsc, chrome), file di Downloads/Documents, matematika, konversi satuan, zona waktu, atau perintah gaya dock.", "Tips: Type an app name (vsc, chrome), a file in Downloads/Documents, math, unit conversion, world time, or dock commands."), 11, Theme.TextSecondary);
             tip.TextWrapping = TextWrapping.Wrap;
             tip.Margin = new Thickness(2, 2, 2, 0);
             _resultsPanel.Children.Add(tip);
@@ -432,16 +463,16 @@ namespace AuraBar
                     _currentItems.Add(new CommandSuggestion
                     {
                         Glyph = "\uE790",
-                        Title = "Ubah Warna Aksen: " + colorName,
-                        Subtitle = "Perintah Dock · Langsung ganti tema warna",
-                        ActionLabel = "Terapkan",
+                        Title = L.T("Ubah Warna Aksen: ", "Change Accent Color: ") + colorName,
+                        Subtitle = L.T("Perintah Dock · Langsung ganti tema warna", "Dock Command · Switch accent immediately"),
+                        ActionLabel = L.T("Terapkan", "Apply"),
                         Execute = () =>
                         {
                             _cfg.AccentName = colorName;
                             _cfg.AccentHex = hex;
                             ConfigManager.Save(_cfg);
                             _onApplySettings();
-                            if (_onToast != null) _onToast("✓ Warna Aksen: " + colorName);
+                            if (_onToast != null) _onToast(L.T("✓ Warna Aksen: ", "✓ Accent Color: ") + colorName);
                         }
                     });
                     break;
@@ -456,9 +487,9 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE740",
-                    Title = "Atur Corner Radius ke " + val + "%",
-                    Subtitle = "Perintah Dock · Kelengkungan kapsul bar",
-                    ActionLabel = "Terapkan",
+                    Title = L.Format("Atur Corner Radius ke {0}%", "Set Corner Radius to {0}%", val),
+                    Subtitle = L.T("Perintah Dock · Kelengkungan kapsul bar", "Dock Command · Bar corner curvature"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () =>
                     {
                         _cfg.CornerRadiusPercent = val;
@@ -477,15 +508,15 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE790",
-                    Title = "Atur Opasitas Kaca ke " + val + "%",
-                    Subtitle = "Perintah Dock · Makin kecil makin transparan/bening",
-                    ActionLabel = "Terapkan",
+                    Title = L.Format("Atur Opasitas Kaca ke {0}%", "Set Glass Opacity to {0}%", val),
+                    Subtitle = L.T("Perintah Dock · Makin kecil makin transparan/bening", "Dock Command · Lower values are more transparent"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () =>
                     {
                         _cfg.OpacityPercent = val;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast("✓ Opasitas Kaca: " + val + "%");
+                        if (_onToast != null) _onToast(L.Format("✓ Opasitas Kaca: {0}%", "✓ Glass Opacity: {0}%", val));
                     }
                 });
             }
@@ -498,15 +529,15 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE740",
-                    Title = "Atur Ukuran Dock ke " + val + "%",
-                    Subtitle = "Perintah Dock · Skala tinggi bar",
-                    ActionLabel = "Terapkan",
+                    Title = L.Format("Atur Ukuran Dock ke {0}%", "Set Dock Size to {0}%", val),
+                    Subtitle = L.T("Perintah Dock · Skala tinggi bar", "Dock Command · Bar height scale"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () =>
                     {
                         _cfg.DockSizePercent = val;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast("✓ Ukuran Dock " + val + "%");
+                        if (_onToast != null) _onToast(L.Format("✓ Ukuran Dock {0}%", "✓ Dock Size {0}%", val));
                     }
                 });
             }
@@ -519,9 +550,9 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE767",
-                    Title = "Atur Volume ke " + val + "%",
-                    Subtitle = "Kontrol Sistem · Master Speakers",
-                    ActionLabel = "Atur",
+                    Title = L.Format("Atur Volume ke {0}%", "Set Volume to {0}%", val),
+                    Subtitle = L.T("Kontrol Sistem · Master Speakers", "System Control · Master Speakers"),
+                    ActionLabel = L.T("Atur", "Set"),
                     Execute = () =>
                     {
                         AudioController.SetVolumePercent(val);
@@ -538,13 +569,13 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE706",
-                    Title = "Atur Kecerahan Layar ke " + val + "%",
-                    Subtitle = "Kontrol Sistem · Display",
-                    ActionLabel = "Atur",
+                    Title = L.Format("Atur Kecerahan Layar ke {0}%", "Set Screen Brightness to {0}%", val),
+                    Subtitle = L.T("Kontrol Sistem · Display", "System Control · Display"),
+                    ActionLabel = L.T("Atur", "Set"),
                     Execute = () =>
                     {
                         _monitor.SetBrightness(val);
-                        if (_onToast != null) _onToast("✓ Kecerahan " + val + "%");
+                        if (_onToast != null) _onToast(L.Format("✓ Kecerahan {0}%", "✓ Brightness {0}%", val));
                     }
                 });
             }
@@ -555,14 +586,14 @@ namespace AuraBar
                 var cached = AppUpdater.LatestResult;
                 bool hasUpd = cached != null && cached.HasUpdate;
                 string sub = hasUpd
-                    ? ("Versi baru v" + cached.LatestVersion + " tersedia — klik untuk lihat catatan rilis & pasang 1-klik")
-                    : ("Cek rilis terbaru di GitHub (saat ini v" + AppUpdater.GetCurrentVersionString() + ")");
+                    ? L.Format("Versi baru v{0} tersedia — klik untuk lihat catatan rilis & pasang 1-klik", "New version v{0} available — click to view release notes & install", cached.LatestVersion)
+                    : L.Format("Cek rilis terbaru di GitHub (saat ini v{0})", "Check latest GitHub release (currently v{0})", AppUpdater.GetCurrentVersionString());
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = hasUpd ? "\uE896" : "\uE895",
-                    Title = hasUpd ? ("Update ZarkaShell ke v" + cached.LatestVersion) : "Cek Pembaruan ZarkaShell (GitHub Releases)",
+                    Title = hasUpd ? L.Format("Update ZarkaShell ke v{0}", "Update ZarkaShell to v{0}", cached.LatestVersion) : L.T("Cek Pembaruan ZarkaShell (GitHub Releases)", "Check ZarkaShell Updates (GitHub Releases)"),
                     Subtitle = sub,
-                    ActionLabel = hasUpd ? "Update" : "Cek",
+                    ActionLabel = hasUpd ? "Update" : L.T("Cek", "Check"),
                     Execute = _onCheckUpdates
                 });
             }
@@ -571,88 +602,24 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE767",
-                    Title = "Buka Volume Mixer Per-Aplikasi",
-                    Subtitle = "Atur volume Chrome, Game, Media Player secara terpisah",
-                    ActionLabel = "Buka",
+                    Title = L.T("Buka Volume Mixer Per-Aplikasi", "Open Per-App Volume Mixer"),
+                    Subtitle = L.T("Atur volume Chrome, Game, Media Player secara terpisah", "Adjust Chrome, Game, and Media Player volumes individually"),
+                    ActionLabel = L.T("Buka", "Open"),
                     Execute = _onOpenMixer
                 });
             }
-            if (lower.Contains("sholat") || lower.Contains("shalat") || lower.Contains("adzan") || lower.Contains("jadwal"))
+            if (lower.Contains("sholat") || lower.Contains("shalat") || lower.Contains("adzan") || lower.Contains("jadwal") || lower.Contains("prayer"))
             {
                 string nextSum = (_monitor.PrayerTimes != null && _monitor.PrayerTimes.Loaded)
                     ? _monitor.PrayerTimes.GetNextPrayerSummary()
-                    : "Kemenag RI (Memuat...)";
+                    : L.T("Kemenag RI (Memuat...)", "Prayer API (Loading...)");
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE708",
-                    Title = "Jadwal Sholat Hari Ini · " + nextSum,
-                    Subtitle = "Lihat 5 waktu lengkap (Subuh, Dzuhur, Ashar, Maghrib, Isya)",
-                    ActionLabel = "Lihat",
+                    Title = L.T("Jadwal Sholat Hari Ini · ", "Today's Prayer Times · ") + nextSum,
+                    Subtitle = L.T("Lihat 5 waktu lengkap (Subuh, Dzuhur, Ashar, Maghrib, Isya)", "View all 5 daily prayer times (Fajr, Dhuhr, Asr, Maghrib, Isha)"),
+                    ActionLabel = L.T("Lihat", "View"),
                     Execute = () => { if (_onOpenPrayer != null) _onOpenPrayer(); }
-                });
-            }
-            if (lower.Contains("sampah") || lower.Contains("junk") || lower.Contains("temp") || lower.Contains("prefetch") || lower.Contains("bersih") || lower.Contains("clean"))
-            {
-                _currentItems.Add(new CommandSuggestion
-                {
-                    Glyph = "\uE74D",
-                    Title = "Hapus Sampah Permanen Sekarang (1-Klik)",
-                    Subtitle = "Hapus %TEMP%, temp, prefetch, crash & cache langsung tanpa Recycle Bin",
-                    ActionLabel = "Hapus",
-                    Execute = () =>
-                    {
-                        if (_onToast != null) _onToast("🗑 Menghapus sampah (%TEMP%, temp, prefetch)...");
-                        var defaultIds = JunkCleaner.GetCategories().Where(c => c.DefaultEnabled).Select(c => c.Id).ToList();
-                        JunkCleaner.CleanCategoriesAsync(defaultIds, true).ContinueWith(t =>
-                        {
-                            Application.Current.Dispatcher.BeginInvoke(new Action(() =>
-                            {
-                                if (t.IsFaulted || t.Result == null)
-                                {
-                                    if (_onToast != null) _onToast("⚠ Gagal membersihkan sebagian folder sampah");
-                                    return;
-                                }
-                                var r = t.Result;
-                                _monitor.UpdateMetrics();
-                                string msg = "✓ " + JunkCleaner.FormatSize(r.DeletedBytes) + " sampah dihapus permanen (" + r.DeletedFiles + " file)";
-                                if (r.ElevationCancelled) msg += " · Prefetch perlu Admin";
-                                if (_onToast != null) _onToast(msg);
-                            }));
-                        });
-                    }
-                });
-                if (_onOpenJunkCleaner != null)
-                {
-                    _currentItems.Add(new CommandSuggestion
-                    {
-                        Glyph = "\uE74D",
-                        Title = "Buka Pembersih Sampah (Pilih Folder & Pindai)",
-                        Subtitle = "Lihat ukuran %TEMP%, temp, prefetch, recent & Recycle Bin sebelum hapus",
-                        ActionLabel = "Buka",
-                        Execute = _onOpenJunkCleaner
-                    });
-                }
-            }
-            if (lower == "ram" || lower.Contains("bersihkan ram") || lower.Contains("optimalkan") || lower.Contains("trim ram"))
-            {
-                _currentItems.Add(new CommandSuggestion
-                {
-                    Glyph = "\uE9D9",
-                    Title = "Optimalkan RAM Sistem Sekarang",
-                    Subtitle = "Pangkas cache RAM tak terpakai secara aman tanpa menutup aplikasi",
-                    ActionLabel = "Optimalkan",
-                    Execute = () =>
-                    {
-                        System.Threading.Tasks.Task.Run(() =>
-                        {
-                            int freed = NativeMethods.OptimizeSystemRamMB();
-                            Application.Current.Dispatcher.BeginInvoke(new Action(() =>
-                            {
-                                _monitor.UpdateMetrics();
-                                if (_onToast != null) _onToast(freed > 0 ? ("✓ RAM dioptimalkan: -" + freed + " MB dibebaskan") : "✓ RAM sudah optimal");
-                            }));
-                        });
-                    }
                 });
             }
             if (lower.Contains("dodge") || lower.Contains("sembunyi bar"))
@@ -661,15 +628,15 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE75B",
-                    Title = nextDodge ? "Aktifkan Smart Dodge Bar" : "Matikan Smart Dodge Bar",
-                    Subtitle = nextDodge ? "Bar otomatis mundur saat tertutup jendela maksimal" : "Bar selalu terlihat di layar",
-                    ActionLabel = nextDodge ? "Aktifkan" : "Matikan",
+                    Title = nextDodge ? L.T("Aktifkan Smart Dodge Bar", "Enable Smart Dodge Bar") : L.T("Matikan Smart Dodge Bar", "Disable Smart Dodge Bar"),
+                    Subtitle = nextDodge ? L.T("Bar otomatis mundur saat tertutup jendela maksimal", "Bar automatically hides when overlapped by maximized windows") : L.T("Bar selalu terlihat di layar", "Bar stays always visible on screen"),
+                    ActionLabel = nextDodge ? L.T("Aktifkan", "Enable") : L.T("Matikan", "Disable"),
                     Execute = () =>
                     {
                         _cfg.SmartDodgeBar = nextDodge;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast(nextDodge ? "✓ Smart Dodge Aktif" : "✓ Smart Dodge Dimatikan");
+                        if (_onToast != null) _onToast(nextDodge ? L.T("✓ Smart Dodge Aktif", "✓ Smart Dodge Enabled") : L.T("✓ Smart Dodge Dimatikan", "✓ Smart Dodge Disabled"));
                     }
                 });
             }
@@ -678,22 +645,27 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE790",
-                    Title = "Gaya Tema: Cyber Neon (Non-Kaca)",
-                    Subtitle = "Dasar arang solid + garis tepi neon tajam",
-                    ActionLabel = "Terapkan",
+                    Title = L.T("Gaya Tema: Cyber Neon (Non-Kaca)", "Theme Style: Cyber Neon (Opaque)"),
+                    Subtitle = L.T("Dasar arang solid + garis tepi neon tajam", "Solid charcoal base + crisp neon border"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () =>
                     {
                         _cfg.Theme = "CyberNeon";
                         _cfg.AutoDayNightTheme = false;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast("⚡ Tema: Cyber Neon");
+                        if (_onToast != null) _onToast(L.T("⚡ Tema: Cyber Neon", "⚡ Theme: Cyber Neon"));
                     }
                 });
             }
             if (lower.Contains("wallpaper") || lower.Contains("fit") || lower.Contains("stretch") || lower.Contains("center"))
             {
-                string[,] fits = { { "Fill", "Penuh (Fill)" }, { "Fit", "Pas Utuh (Fit)" }, { "Stretch", "Rentang (Stretch)" }, { "Center", "Tengah (Center)" } };
+                string[,] fits = {
+                    { "Fill", L.T("Penuh (Fill)", "Fill") },
+                    { "Fit", L.T("Pas Utuh (Fit)", "Fit") },
+                    { "Stretch", L.T("Rentang (Stretch)", "Stretch") },
+                    { "Center", L.T("Tengah (Center)", "Center") }
+                };
                 for (int fi = 0; fi < fits.GetLength(0); fi++)
                 {
                     string fMode = fits[fi, 0];
@@ -703,9 +675,9 @@ namespace AuraBar
                         _currentItems.Add(new CommandSuggestion
                         {
                             Glyph = "\uEB9F",
-                            Title = "Penyesuaian Wallpaper: " + fLabel,
-                            Subtitle = "Atur cara gambar wallpaper menyesuaikan resolusi layar",
-                            ActionLabel = "Terapkan",
+                            Title = L.T("Penyesuaian Wallpaper: ", "Wallpaper Fit: ") + fLabel,
+                            Subtitle = L.T("Atur cara gambar wallpaper menyesuaikan resolusi layar", "Adjust how the wallpaper scales to your screen"),
+                            ActionLabel = L.T("Terapkan", "Apply"),
                             Execute = () =>
                             {
                                 _cfg.WallpaperFitMode = fMode;
@@ -714,7 +686,7 @@ namespace AuraBar
                                 if (!string.IsNullOrEmpty(curWp)) WallpaperStudio.ApplyWallpaperEverywhere(curWp, fMode);
                                 LiquidGlassRenderer.ReleaseWallpaperCache();
                                 _onApplySettings();
-                                if (_onToast != null) _onToast("🖼 Mode Wallpaper: " + fLabel);
+                                if (_onToast != null) _onToast(L.T("🖼 Mode Wallpaper: ", "🖼 Wallpaper Fit: ") + fLabel);
                             }
                         });
                     }
@@ -729,11 +701,11 @@ namespace AuraBar
                     _currentItems.Add(new CommandSuggestion
                     {
                         Glyph = pCopy.IsArtwork ? "\uEB9F" : "\uE790",
-                        Title = (pCopy.IsArtwork ? "Wallpaper Pemandangan: " : "Terapkan Studio Preset: ") + pCopy.Name,
+                        Title = (pCopy.IsArtwork ? L.T("Wallpaper Pemandangan: ", "Scenic Wallpaper: ") : L.T("Terapkan Studio Preset: ", "Apply Studio Preset: ")) + pCopy.Name,
                         Subtitle = pCopy.IsArtwork
-                            ? ("Ilustrasi HD + HUD Bening (" + pCopy.HudOpacityPercent + "%) + Sinkron Lock Screen")
-                            : "Ganti wallpaper semua Virtual Desktop + Lock Screen + Tema Bar",
-                        ActionLabel = "Terapkan",
+                            ? L.Format("Ilustrasi HD + HUD Bening ({0}%) + Sinkron Lock Screen", "HD Artwork + Clear HUD ({0}%) + Lock Screen Sync", pCopy.HudOpacityPercent)
+                            : L.T("Ganti wallpaper semua Virtual Desktop + Lock Screen + Tema Bar", "Update wallpaper across Virtual Desktops + Lock Screen + Bar Theme"),
+                        ActionLabel = L.T("Terapkan", "Apply"),
                         Execute = () =>
                         {
                             string path = WallpaperStudio.EnsurePresetWallpaperFile(pCopy.Id);
@@ -747,7 +719,7 @@ namespace AuraBar
                             _cfg.AutoDayNightTheme = false;
                             ConfigManager.Save(_cfg);
                             _onApplySettings();
-                            if (_onToast != null) _onToast("🎨 Wallpaper & Tema: " + pCopy.Name);
+                            if (_onToast != null) _onToast(L.T("🎨 Wallpaper & Tema: ", "🎨 Wallpaper & Theme: ") + pCopy.Name);
                         }
                     });
                 }
@@ -759,32 +731,32 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE7B3",
-                    Title = "Atur Transparansi Kartu HUD ke " + val + "%",
-                    Subtitle = "Makin kecil, gambar wallpaper di belakang makin jelas",
-                    ActionLabel = "Terapkan",
+                    Title = L.Format("Atur Transparansi Kartu HUD ke {0}%", "Set HUD Card Opacity to {0}%", val),
+                    Subtitle = L.T("Makin kecil, gambar wallpaper di belakang makin jelas", "Lower values make the background wallpaper clearer"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () =>
                     {
                         _cfg.HudOpacityPercent = val;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast("✓ Transparansi HUD: " + val + "%");
+                        if (_onToast != null) _onToast(L.Format("✓ Transparansi HUD: {0}%", "✓ HUD Opacity: {0}%", val));
                     }
                 });
             }
-            else if (lower.Contains("pamer gambar") || lower.Contains("hud bening"))
+            else if (lower.Contains("pamer gambar") || lower.Contains("hud bening") || lower.Contains("clear hud"))
             {
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE7B3",
-                    Title = "Mode HUD Bening (22%) — Pamer Gambar Wallpaper",
-                    Subtitle = "Membuat kartu dashboard bening agar gambar wallpaper terlihat jelas",
-                    ActionLabel = "Terapkan",
+                    Title = L.T("Mode HUD Bening (22%) — Pamer Gambar Wallpaper", "Clear HUD Mode (22%) — Showcase Wallpaper"),
+                    Subtitle = L.T("Membuat kartu dashboard bening agar gambar wallpaper terlihat jelas", "Makes HUD cards translucent so your wallpaper shines through"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () =>
                     {
                         _cfg.HudOpacityPercent = 22;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast("✨ Mode HUD Bening Aktif (22%)");
+                        if (_onToast != null) _onToast(L.T("✨ Mode HUD Bening Aktif (22%)", "✨ Clear HUD Mode Enabled (22%)"));
                     }
                 });
             }
@@ -796,9 +768,9 @@ namespace AuraBar
                     _currentItems.Add(new CommandSuggestion
                     {
                         Glyph = "\uE70B",
-                        Title = "Tambah ke Catatan Cepat: \"" + noteText + "\"",
-                        Subtitle = "Langsung tersimpan di halaman Planner Dashboard",
-                        ActionLabel = "Simpan",
+                        Title = L.T("Tambah ke Catatan Cepat: \"", "Add to Quick Note: \"") + noteText + "\"",
+                        Subtitle = L.T("Langsung tersimpan di halaman Planner Dashboard", "Saved directly to Planner scratchpad"),
+                        ActionLabel = L.T("Simpan", "Save"),
                         Execute = () =>
                         {
                             _cfg.Scratchpad = string.IsNullOrWhiteSpace(_cfg.Scratchpad)
@@ -806,7 +778,7 @@ namespace AuraBar
                                 : (_cfg.Scratchpad.TrimEnd() + "\r\n• " + noteText);
                             ConfigManager.Save(_cfg);
                             _onApplySettings();
-                            if (_onToast != null) _onToast("✓ Ditambahkan ke Catatan Cepat");
+                            if (_onToast != null) _onToast(L.T("✓ Ditambahkan ke Catatan Cepat", "✓ Added to Quick Note"));
                         }
                     });
                 }
@@ -818,7 +790,7 @@ namespace AuraBar
                 {
                     string dueTime = null;
                     string cleanTodo = rawTodo;
-                    var tm = Regex.Match(rawTodo, @"(?:\s+(?:jam|pukul)|@)\s*(\d{1,2})[:.](\d{2})\b", RegexOptions.IgnoreCase);
+                    var tm = Regex.Match(rawTodo, @"(?:\s+(?:jam|pukul|at)|@)\s*(\d{1,2})[:.](\d{2})\b", RegexOptions.IgnoreCase);
                     if (tm.Success)
                     {
                         int hh, mm;
@@ -833,15 +805,15 @@ namespace AuraBar
                     _currentItems.Add(new CommandSuggestion
                     {
                         Glyph = dueTime != null ? "\uE823" : "\uE73A",
-                        Title = (dueTime != null ? ("⏰ Pengingat " + dueTime + ": \"") : "Tambah Tugas Hari Ini: \"") + cleanTodo + "\"",
-                        Subtitle = dueTime != null ? "Masuk Agenda Hari Ini + notifikasi otomatis pukul " + dueTime : "Masuk ke Agenda Hari Ini di Planner",
-                        ActionLabel = "Tambah",
+                        Title = (dueTime != null ? (L.T("⏰ Pengingat ", "⏰ Reminder ") + dueTime + ": \"") : L.T("Tambah Tugas Hari Ini: \"", "Add Today's Task: \"")) + cleanTodo + "\"",
+                        Subtitle = dueTime != null ? (L.T("Masuk Agenda Hari Ini + notifikasi otomatis pukul ", "Added to Today's Agenda + auto reminder at ") + dueTime) : L.T("Masuk ke Agenda Hari Ini di Planner", "Added to Today's Agenda in Planner"),
+                        ActionLabel = L.T("Tambah", "Add"),
                         Execute = () =>
                         {
                             _cfg.Todos.Insert(0, new TodoItem { Text = cleanTodo, Done = false, DateKey = DateTime.Today.ToString("yyyy-MM-dd"), DueTime = dueTime });
                             ConfigManager.Save(_cfg);
                             _onApplySettings();
-                            if (_onToast != null) _onToast(dueTime != null ? ("⏰ Pengingat " + dueTime + ": " + cleanTodo) : ("✓ Tugas ditambahkan: " + cleanTodo));
+                            if (_onToast != null) _onToast(dueTime != null ? (L.T("⏰ Pengingat ", "⏰ Reminder ") + dueTime + ": " + cleanTodo) : (L.T("✓ Tugas ditambahkan: ", "✓ Task added: ") + cleanTodo));
                         }
                     });
                 }
@@ -852,9 +824,9 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE8F1",
-                    Title = "Buka File Shelf (Rak Transit Drag-and-Drop)",
-                    Subtitle = "Simpan sementara & seret file lintas folder/aplikasi",
-                    ActionLabel = "Buka",
+                    Title = L.T("Buka File Shelf (Rak Transit Drag-and-Drop)", "Open File Shelf (Drag-and-Drop Tray)"),
+                    Subtitle = L.T("Simpan sementara & seret file lintas folder/aplikasi", "Hold & drag files across folders and apps"),
+                    ActionLabel = L.T("Buka", "Open"),
                     Execute = _onOpenFileShelf
                 });
             }
@@ -865,20 +837,20 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uF0E3",
-                    Title = "Buka Riwayat Clipboard (10 Terakhir)",
-                    Subtitle = "Salin ulang teks yang baru saja di-copy",
-                    ActionLabel = "Buka",
+                    Title = L.T("Buka Riwayat Clipboard (10 Terakhir)", "Open Clipboard History (Last 10)"),
+                    Subtitle = L.T("Salin ulang teks yang baru saja di-copy", "Re-copy recently copied text"),
+                    ActionLabel = L.T("Buka", "Open"),
                     Execute = _onOpenClipboard
                 });
             }
-            if (_onOpenTimer != null && (lower.Contains("timer") || lower.Contains("pomo") || lower.Contains("stopwatch") || lower.Contains("fokus")))
+            if (_onOpenTimer != null && (lower.Contains("timer") || lower.Contains("pomo") || lower.Contains("stopwatch") || lower.Contains("fokus") || lower.Contains("focus")))
             {
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE916",
-                    Title = "Buka Pomodoro & Stopwatch",
-                    Subtitle = "Timer fokus 15m / 25m / 45m & Stopwatch",
-                    ActionLabel = "Buka",
+                    Title = L.T("Buka Pomodoro & Stopwatch", "Open Pomodoro & Stopwatch"),
+                    Subtitle = L.T("Timer fokus 15m / 25m / 45m & Stopwatch", "15m / 25m / 45m focus timer & stopwatch"),
+                    ActionLabel = L.T("Buka", "Open"),
                     Execute = _onOpenTimer
                 });
             }
@@ -888,103 +860,103 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE7F4",
-                    Title = "Bar Multi-Monitor: Semua Layar",
-                    Subtitle = "Tampilkan Floating Taskbar di setiap monitor yang terhubung",
-                    ActionLabel = "Terapkan",
+                    Title = L.T("Bar Multi-Monitor: Semua Layar", "Multi-Monitor Bar: All Displays"),
+                    Subtitle = L.T("Tampilkan Floating Taskbar di setiap monitor yang terhubung", "Show Floating Taskbar on every connected display"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () =>
                     {
                         _cfg.BarMonitorMode = "All";
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast("🖥 Taskbar aktif di Semua Monitor");
+                        if (_onToast != null) _onToast(L.T("🖥 Taskbar aktif di Semua Monitor", "🖥 Taskbar enabled on All Displays"));
                     }
                 });
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE7F4",
-                    Title = "Bar Multi-Monitor: Ikuti Kursor",
-                    Subtitle = "Floating Taskbar otomatis berpindah ke monitor aktif kursor",
-                    ActionLabel = "Terapkan",
+                    Title = L.T("Bar Multi-Monitor: Ikuti Kursor", "Multi-Monitor Bar: Follow Cursor"),
+                    Subtitle = L.T("Floating Taskbar otomatis berpindah ke monitor aktif kursor", "Floating Taskbar automatically moves to the active display"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () =>
                     {
                         _cfg.BarMonitorMode = "FollowCursor";
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast("🖱 Taskbar mengikuti monitor kursor");
+                        if (_onToast != null) _onToast(L.T("🖱 Taskbar mengikuti monitor kursor", "🖱 Taskbar follows cursor display"));
                     }
                 });
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE7F4",
-                    Title = "Bar Multi-Monitor: Monitor Utama Saja",
-                    Subtitle = "Tampilkan Floating Taskbar hanya di layar utama",
-                    ActionLabel = "Terapkan",
+                    Title = L.T("Bar Multi-Monitor: Monitor Utama Saja", "Multi-Monitor Bar: Primary Only"),
+                    Subtitle = L.T("Tampilkan Floating Taskbar hanya di layar utama", "Show Floating Taskbar on the primary display only"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () =>
                     {
                         _cfg.BarMonitorMode = "Primary";
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast("🖥 Taskbar hanya di Monitor Utama");
+                        if (_onToast != null) _onToast(L.T("🖥 Taskbar hanya di Monitor Utama", "🖥 Taskbar on Primary Display only"));
                     }
                 });
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE8A7",
-                    Title = _cfg.PerMonitorWindowFilter ? "Matikan Filter Jendela per Monitor" : "Aktifkan Filter Jendela per Monitor",
-                    Subtitle = "Setiap monitor hanya menampilkan aplikasi yang terbuka di layar tersebut",
+                    Title = _cfg.PerMonitorWindowFilter ? L.T("Matikan Filter Jendela per Monitor", "Disable Per-Monitor Window Filter") : L.T("Aktifkan Filter Jendela per Monitor", "Enable Per-Monitor Window Filter"),
+                    Subtitle = L.T("Setiap monitor hanya menampilkan aplikasi yang terbuka di layar tersebut", "Each display only shows apps open on that monitor"),
                     ActionLabel = "Toggle",
                     Execute = () =>
                     {
                         _cfg.PerMonitorWindowFilter = !_cfg.PerMonitorWindowFilter;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast(_cfg.PerMonitorWindowFilter ? "✓ Filter Jendela per Monitor Aktif" : "✓ Semua jendela tampil di setiap bar");
+                        if (_onToast != null) _onToast(_cfg.PerMonitorWindowFilter ? L.T("✓ Filter Jendela per Monitor Aktif", "✓ Per-Monitor Window Filter Enabled") : L.T("✓ Semua jendela tampil di setiap bar", "✓ All windows shown on every bar"));
                     }
                 });
             }
 
-            if (lower.Contains("hemat") || lower.Contains("gaming") || lower.Contains("kerja") || lower.Contains("otomat"))
+            if (lower.Contains("hemat") || lower.Contains("gaming") || lower.Contains("kerja") || lower.Contains("otomat") || lower.Contains("battery") || lower.Contains("work"))
             {
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uEBA7",
-                    Title = (_cfg.AutoBatterySaver ? "Matikan" : "Aktifkan") + " Mode Hemat Baterai Otomatis",
-                    Subtitle = "Otomatis hemat GPU & redupkan layar saat baterai ≤ " + _cfg.BatterySaverThreshold + "%",
+                    Title = (_cfg.AutoBatterySaver ? L.T("Matikan", "Disable") : L.T("Aktifkan", "Enable")) + L.T(" Mode Hemat Baterai Otomatis", " Auto Battery Saver"),
+                    Subtitle = L.Format("Otomatis hemat GPU & redupkan layar saat baterai ≤ {0}%", "Automatically save GPU & dim display when battery ≤ {0}%", _cfg.BatterySaverThreshold),
                     ActionLabel = "Toggle",
                     Execute = () =>
                     {
                         _cfg.AutoBatterySaver = !_cfg.AutoBatterySaver;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast(_cfg.AutoBatterySaver ? "🔋 Hemat Baterai Otomatis Aktif" : "Hemat Baterai Otomatis Dimatikan");
+                        if (_onToast != null) _onToast(_cfg.AutoBatterySaver ? L.T("🔋 Hemat Baterai Otomatis Aktif", "🔋 Auto Battery Saver Enabled") : L.T("Hemat Baterai Otomatis Dimatikan", "Auto Battery Saver Disabled"));
                     }
                 });
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE7FC",
-                    Title = (_cfg.AutoGamingMode ? "Matikan" : "Aktifkan") + " Mode Gaming Otomatis",
-                    Subtitle = "Sembunyikan notifikasi & jeda tugas latar saat game fullscreen",
+                    Title = (_cfg.AutoGamingMode ? L.T("Matikan", "Disable") : L.T("Aktifkan", "Enable")) + L.T(" Mode Gaming Otomatis", " Auto Gaming Mode"),
+                    Subtitle = L.T("Sembunyikan notifikasi & jeda tugas latar saat game fullscreen", "Silence notifications & pause background work during fullscreen games"),
                     ActionLabel = "Toggle",
                     Execute = () =>
                     {
                         _cfg.AutoGamingMode = !_cfg.AutoGamingMode;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast(_cfg.AutoGamingMode ? "🎮 Mode Gaming Otomatis Aktif" : "Mode Gaming Otomatis Dimatikan");
+                        if (_onToast != null) _onToast(_cfg.AutoGamingMode ? L.T("🎮 Mode Gaming Otomatis Aktif", "🎮 Auto Gaming Mode Enabled") : L.T("Mode Gaming Otomatis Dimatikan", "Auto Gaming Mode Disabled"));
                     }
                 });
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE823",
-                    Title = (_cfg.WorkScheduleEnabled ? "Matikan" : "Aktifkan") + " Jadwal Kerja Otomatis",
-                    Subtitle = string.Format("Buka Planner otomatis Senin–Jumat ({0:00}:00–{1:00}:00)", _cfg.WorkStartHour, _cfg.WorkEndHour),
+                    Title = (_cfg.WorkScheduleEnabled ? L.T("Matikan", "Disable") : L.T("Aktifkan", "Enable")) + L.T(" Jadwal Kerja Otomatis", " Auto Work Schedule"),
+                    Subtitle = L.Format("Buka Planner otomatis Senin–Jumat ({0:00}:00–{1:00}:00)", "Auto-open Planner Mon–Fri ({0:00}:00–{1:00}:00)", _cfg.WorkStartHour, _cfg.WorkEndHour),
                     ActionLabel = "Toggle",
                     Execute = () =>
                     {
                         _cfg.WorkScheduleEnabled = !_cfg.WorkScheduleEnabled;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast(_cfg.WorkScheduleEnabled ? "💼 Jadwal Kerja Otomatis Aktif" : "Jadwal Kerja Dimatikan");
+                        if (_onToast != null) _onToast(_cfg.WorkScheduleEnabled ? L.T("💼 Jadwal Kerja Otomatis Aktif", "💼 Auto Work Schedule Enabled") : L.T("Jadwal Kerja Dimatikan", "Auto Work Schedule Disabled"));
                     }
                 });
             }
@@ -997,15 +969,15 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE7F4",
-                    Title = nextState ? "Tampilkan Widget Desktop" : "Sembunyikan Widget Desktop",
-                    Subtitle = "Kartu Jam Besar, Cuaca & Agenda di Desktop",
-                    ActionLabel = nextState ? "Tampilkan" : "Sembunyikan",
+                    Title = nextState ? L.T("Tampilkan Widget Desktop", "Show Desktop Widget") : L.T("Sembunyikan Widget Desktop", "Hide Desktop Widget"),
+                    Subtitle = L.T("Kartu Jam Besar, Cuaca & Agenda di Desktop", "Clock, Weather & Planner HUD on Desktop"),
+                    ActionLabel = nextState ? L.T("Tampilkan", "Show") : L.T("Sembunyikan", "Hide"),
                     Execute = () =>
                     {
                         _cfg.ShowDesktopWidget = nextState;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast(nextState ? "✓ Widget Desktop Aktif" : "✓ Widget Desktop Disembunyikan");
+                        if (_onToast != null) _onToast(nextState ? L.T("✓ Widget Desktop Aktif", "✓ Desktop Widget Enabled") : L.T("✓ Widget Desktop Disembunyikan", "✓ Desktop Widget Hidden"));
                     }
                 });
             }
@@ -1016,10 +988,10 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE74F",
-                    Title = AudioController.IsMuted() ? "Unmute Speakers" : "Mute Speakers",
-                    Subtitle = "Perintah Sistem · Audio",
+                    Title = AudioController.IsMuted() ? L.T("Aktifkan Speaker (Unmute)", "Unmute Speakers") : L.T("Bisukan Speaker (Mute)", "Mute Speakers"),
+                    Subtitle = L.T("Perintah Sistem · Audio", "System Command · Audio"),
                     ActionLabel = "Toggle",
-                    Execute = () => { AudioController.ToggleMute(); if (_onToast != null) _onToast(AudioController.IsMuted() ? "🔇 Speakers Muted" : "🔊 Speakers Aktif"); }
+                    Execute = () => { AudioController.ToggleMute(); if (_onToast != null) _onToast(AudioController.IsMuted() ? L.T("🔇 Speaker Dibisukan", "🔇 Speakers Muted") : L.T("🔊 Speaker Aktif", "🔊 Speakers Active")); }
                 });
             }
             if (lower == "mic" || lower.Contains("mikrofon") || lower.Contains("mute mic"))
@@ -1027,10 +999,10 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE720",
-                    Title = AudioController.IsMicMuted() ? "Aktifkan Mikrofon" : "Bisukan Mikrofon (Mute Mic)",
-                    Subtitle = "Perintah Sistem · Mikrofon",
+                    Title = AudioController.IsMicMuted() ? L.T("Aktifkan Mikrofon", "Unmute Microphone") : L.T("Bisukan Mikrofon (Mute Mic)", "Mute Microphone"),
+                    Subtitle = L.T("Perintah Sistem · Mikrofon", "System Command · Microphone"),
                     ActionLabel = "Toggle",
-                    Execute = () => { AudioController.ToggleMicMute(); if (_onToast != null) _onToast(AudioController.IsMicMuted() ? "🎙 Mikrofon Dibisukan" : "🎙 Mikrofon Aktif"); }
+                    Execute = () => { AudioController.ToggleMicMute(); if (_onToast != null) _onToast(AudioController.IsMicMuted() ? L.T("🎙 Mikrofon Dibisukan", "🎙 Microphone Muted") : L.T("🎙 Mikrofon Aktif", "🎙 Microphone Active")); }
                 });
             }
             if (lower == "lock" || lower == "kunci" || lower.Contains("kunci layar"))
@@ -1038,9 +1010,9 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE72E",
-                    Title = "Kunci Layar (Lock PC)",
-                    Subtitle = "Perintah Sistem · Keamanan",
-                    ActionLabel = "Kunci",
+                    Title = L.T("Kunci Layar (Lock PC)", "Lock Screen (Lock PC)"),
+                    Subtitle = L.T("Perintah Sistem · Keamanan", "System Command · Security"),
+                    ActionLabel = L.T("Kunci", "Lock"),
                     Execute = () => NativeMethods.LockWorkStation()
                 });
             }
@@ -1049,8 +1021,8 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE708",
-                    Title = "Mode Tidur (Sleep Laptop)",
-                    Subtitle = "Perintah Sistem · Daya",
+                    Title = L.T("Mode Tidur (Sleep)", "Sleep Mode"),
+                    Subtitle = L.T("Perintah Sistem · Daya", "System Command · Power"),
                     ActionLabel = "Sleep",
                     Execute = () => NativeMethods.SleepComputer()
                 });
@@ -1060,9 +1032,9 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE701",
-                    Title = "Pengaturan Wi-Fi",
-                    Subtitle = "Buka pengaturan jaringan Windows",
-                    ActionLabel = "Buka",
+                    Title = L.T("Pengaturan Wi-Fi", "Wi-Fi Settings"),
+                    Subtitle = L.T("Buka pengaturan jaringan Windows", "Open Windows network settings"),
+                    ActionLabel = L.T("Buka", "Open"),
                     Execute = () => { try { Process.Start(new ProcessStartInfo("ms-settings:network-wifi") { UseShellExecute = true }); } catch { } }
                 });
             }
@@ -1071,9 +1043,9 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE702",
-                    Title = "Pengaturan Bluetooth",
-                    Subtitle = "Buka pengaturan Bluetooth & perangkat",
-                    ActionLabel = "Buka",
+                    Title = L.T("Pengaturan Bluetooth", "Bluetooth Settings"),
+                    Subtitle = L.T("Buka pengaturan Bluetooth & perangkat", "Open Bluetooth & devices settings"),
+                    ActionLabel = L.T("Buka", "Open"),
                     Execute = () => { try { Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true }); } catch { } }
                 });
             }
@@ -1082,9 +1054,9 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE70E",
-                    Title = "Intip System Tray & Taskbar Bawaan",
-                    Subtitle = "Tampilkan ikon tray tersembunyi (USB, VPN, dll.)",
-                    ActionLabel = "Intip",
+                    Title = L.T("Intip System Tray & Taskbar Bawaan", "Peek System Tray & Native Taskbar"),
+                    Subtitle = L.T("Tampilkan ikon tray tersembunyi (USB, VPN, dll.)", "Reveal hidden tray icons (USB, VPN, etc.)"),
+                    ActionLabel = L.T("Intip", "Peek"),
                     Execute = _onPeekTray
                 });
             }
@@ -1095,15 +1067,15 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE74A",
-                    Title = "Pindahkan Dock ke Atas",
-                    Subtitle = "Perintah Dock · Top Bar",
-                    ActionLabel = "Pindah",
+                    Title = L.T("Pindahkan Dock ke Atas", "Move Dock to Top"),
+                    Subtitle = L.T("Perintah Dock · Top Bar", "Dock Command · Top Bar"),
+                    ActionLabel = L.T("Pindah", "Move"),
                     Execute = () =>
                     {
                         _cfg.Position = "Top";
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast("✓ Posisi Dock: Atas");
+                        if (_onToast != null) _onToast(L.T("✓ Posisi Dock: Atas", "✓ Dock Position: Top"));
                     }
                 });
             }
@@ -1112,16 +1084,16 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE74B",
-                    Title = "Pindahkan Dock ke Bawah",
-                    Subtitle = "Perintah Dock · Ganti Taskbar",
-                    ActionLabel = "Pindah",
+                    Title = L.T("Pindahkan Dock ke Bawah", "Move Dock to Bottom"),
+                    Subtitle = L.T("Perintah Dock · Ganti Taskbar", "Dock Command · Bottom Taskbar"),
+                    ActionLabel = L.T("Pindah", "Move"),
                     Execute = () =>
                     {
                         _cfg.Position = "Bottom";
                         _cfg.HideNativeTaskbar = true;
                         ConfigManager.Save(_cfg);
                         _onApplySettings();
-                        if (_onToast != null) _onToast("✓ Posisi Dock: Bawah");
+                        if (_onToast != null) _onToast(L.T("✓ Posisi Dock: Bawah", "✓ Dock Position: Bottom"));
                     }
                 });
             }
@@ -1132,9 +1104,9 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE706",
-                    Title = "Tema Light Glass",
-                    Subtitle = "Perintah Dock · Kaca Terang",
-                    ActionLabel = "Terapkan",
+                    Title = L.T("Tema Light Glass", "Light Glass Theme"),
+                    Subtitle = L.T("Perintah Dock · Kaca Terang", "Dock Command · Light Glass"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () => { _cfg.Theme = "LightGlass"; ConfigManager.Save(_cfg); _onApplySettings(); }
                 });
             }
@@ -1143,9 +1115,9 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE790",
-                    Title = "Tema Liquid Clear",
-                    Subtitle = "Perintah Dock · Transparan Bening",
-                    ActionLabel = "Terapkan",
+                    Title = L.T("Tema Liquid Clear", "Liquid Clear Theme"),
+                    Subtitle = L.T("Perintah Dock · Transparan Bening", "Dock Command · Clear Translucent"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () => { _cfg.Theme = "LiquidClear"; ConfigManager.Save(_cfg); _onApplySettings(); }
                 });
             }
@@ -1154,9 +1126,9 @@ namespace AuraBar
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE708",
-                    Title = "Tema Dark Glass",
-                    Subtitle = "Perintah Dock · Kaca Gelap",
-                    ActionLabel = "Terapkan",
+                    Title = L.T("Tema Dark Glass", "Dark Glass Theme"),
+                    Subtitle = L.T("Perintah Dock · Kaca Gelap", "Dock Command · Dark Glass"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
                     Execute = () => { _cfg.Theme = "DarkGlass"; ConfigManager.Save(_cfg); _onApplySettings(); }
                 });
             }
@@ -1182,12 +1154,12 @@ namespace AuraBar
                     {
                         Glyph = "\uE8EF",
                         Title = formatted,
-                        Subtitle = "Kalkulator · " + q + " = " + formatted,
-                        ActionLabel = "Copy",
+                        Subtitle = L.T("Kalkulator · ", "Calculator · ") + q + " = " + formatted,
+                        ActionLabel = L.T("Salin", "Copy"),
                         Execute = () =>
                         {
                             try { Clipboard.SetText(formatted); } catch { }
-                            if (_onToast != null) _onToast("✓ Disalin: " + formatted);
+                            if (_onToast != null) _onToast(L.T("✓ Disalin: ", "✓ Copied: ") + formatted);
                         }
                     });
                 }
@@ -1197,8 +1169,8 @@ namespace AuraBar
 
         private void TryAddConversions(string q)
         {
-            // Currency: "100 usd to idr" or "50 eur ke rp"
-            var curM = Regex.Match(q.ToLowerInvariant(), @"^([\d\.]+)\s*([a-z]{2,3})\s*(?:to|ke|in)\s*([a-z]{2,3})$");
+            // Unit conversions: "30 c to f", "10 km to miles", "5 kg to lb"
+            var curM = Regex.Match(q.ToLowerInvariant(), @"^([\d\.]+)\s*([a-z]{1,5})\s*(?:to|ke|in)\s*([a-z]{1,5})$");
             if (curM.Success)
             {
                 double amt;
@@ -1206,37 +1178,13 @@ namespace AuraBar
                 string to = curM.Groups[3].Value;
                 if (double.TryParse(curM.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out amt))
                 {
-                    if (CurrencyToUsd.ContainsKey(from) && CurrencyToUsd.ContainsKey(to))
-                    {
-                        double usd = amt * CurrencyToUsd[from];
-                        double result = usd / CurrencyToUsd[to];
-                        string outStr = (to == "idr" || to == "rp" || to == "jpy" || to == "krw")
-                            ? string.Format("{0:N0} {1}", result, to.ToUpperInvariant())
-                            : string.Format("{0:N2} {1}", result, to.ToUpperInvariant());
-
-                        _currentItems.Add(new CommandSuggestion
-                        {
-                            Glyph = "\uE8C7",
-                            Title = outStr,
-                            Subtitle = string.Format("Kurs estimasi · {0} {1} → {2}", amt, from.ToUpperInvariant(), to.ToUpperInvariant()),
-                            ActionLabel = "Copy",
-                            Execute = () =>
-                            {
-                                try { Clipboard.SetText(outStr); } catch { }
-                                if (_onToast != null) _onToast("✓ Disalin: " + outStr);
-                            }
-                        });
-                        return;
-                    }
-
-                    // Simple temp/length units
                     string unitRes = null;
                     if (from == "c" && to == "f") unitRes = string.Format("{0:0.##} °F", (amt * 9.0 / 5.0) + 32.0);
                     else if (from == "f" && to == "c") unitRes = string.Format("{0:0.##} °C", (amt - 32.0) * 5.0 / 9.0);
-                    else if (from == "km" && (to == "mi" || to == "mil")) unitRes = string.Format("{0:0.##} miles", amt * 0.621371);
-                    else if ((from == "mi" || from == "mil") && to == "km") unitRes = string.Format("{0:0.##} km", amt * 1.60934);
-                    else if (from == "kg" && to == "lb") unitRes = string.Format("{0:0.##} lb", amt * 2.20462);
-                    else if (from == "lb" && to == "kg") unitRes = string.Format("{0:0.##} kg", amt * 0.453592);
+                    else if (from == "km" && (to == "mi" || to == "mil" || to == "miles")) unitRes = string.Format("{0:0.##} miles", amt * 0.621371);
+                    else if ((from == "mi" || from == "mil" || from == "miles") && to == "km") unitRes = string.Format("{0:0.##} km", amt * 1.60934);
+                    else if (from == "kg" && (to == "lb" || to == "lbs")) unitRes = string.Format("{0:0.##} lb", amt * 2.20462);
+                    else if ((from == "lb" || from == "lbs") && to == "kg") unitRes = string.Format("{0:0.##} kg", amt * 0.453592);
 
                     if (unitRes != null)
                     {
@@ -1244,12 +1192,12 @@ namespace AuraBar
                         {
                             Glyph = "\uE8AB",
                             Title = unitRes,
-                            Subtitle = "Konversi Satuan · " + q,
-                            ActionLabel = "Copy",
+                            Subtitle = L.T("Konversi Satuan · ", "Unit Conversion · ") + q,
+                            ActionLabel = L.T("Salin", "Copy"),
                             Execute = () =>
                             {
                                 try { Clipboard.SetText(unitRes); } catch { }
-                                if (_onToast != null) _onToast("✓ Disalin: " + unitRes);
+                                if (_onToast != null) _onToast(L.T("✓ Disalin: ", "✓ Copied: ") + unitRes);
                             }
                         });
                     }
@@ -1270,19 +1218,19 @@ namespace AuraBar
                     DateTime utc = DateTime.UtcNow;
                     DateTime cityTime = utc.AddHours(kv.Value.Item2);
                     double diff = kv.Value.Item2 - TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalHours;
-                    string diffStr = diff == 0 ? "Sama dengan lokal" : ((diff > 0 ? "+" : "") + diff + " jam dari lokal");
+                    string diffStr = diff == 0 ? L.T("Sama dengan lokal", "Same as local") : ((diff > 0 ? "+" : "") + diff + L.T(" jam dari lokal", "h from local"));
                     string timeStr = cityTime.ToString("HH:mm");
 
                     _currentItems.Add(new CommandSuggestion
                     {
                         Glyph = "\uE823",
                         Title = timeStr + " — " + kv.Value.Item1,
-                        Subtitle = cityTime.ToString("dddd, dd MMM yyyy") + " · " + diffStr,
-                        ActionLabel = "Copy",
+                        Subtitle = cityTime.ToString("dddd, dd MMM yyyy", L.Culture) + " · " + diffStr,
+                        ActionLabel = L.T("Salin", "Copy"),
                         Execute = () =>
                         {
                             try { Clipboard.SetText(timeStr + " (" + kv.Value.Item1 + ")"); } catch { }
-                            if (_onToast != null) _onToast("✓ Disalin: " + timeStr);
+                            if (_onToast != null) _onToast(L.T("✓ Disalin: ", "✓ Copied: ") + timeStr);
                         }
                     });
                     break;
@@ -1316,8 +1264,8 @@ namespace AuraBar
                     {
                         Glyph = "\uE737",
                         Title = appName,
-                        Subtitle = "Aplikasi Pinned · " + app.Path,
-                        ActionLabel = "Buka",
+                        Subtitle = L.T("Aplikasi Pinned · ", "Pinned App · ") + app.Path,
+                        ActionLabel = L.T("Buka", "Open"),
                         Execute = () =>
                         {
                             try { Process.Start(new ProcessStartInfo(appCopy.Path, appCopy.Args ?? "") { UseShellExecute = true }); } catch { }
@@ -1335,8 +1283,8 @@ namespace AuraBar
                     {
                         Glyph = "\uE737",
                         Title = b.Item1,
-                        Subtitle = "Aplikasi Windows",
-                        ActionLabel = "Buka",
+                        Subtitle = L.T("Aplikasi Windows", "Windows App"),
+                        ActionLabel = L.T("Buka", "Open"),
                         Execute = () =>
                         {
                             try { Process.Start(new ProcessStartInfo(bCopy.Item2, bCopy.Item3) { UseShellExecute = true }); } catch { }
@@ -1397,8 +1345,8 @@ namespace AuraBar
                             {
                                 Glyph = isDir ? "\uE8B7" : (riskyScript ? "\uE7BA" : "\uE8A5"),
                                 Title = name,
-                                Subtitle = riskyScript ? ("File skrip/installer (buka lokasi aman) · " + dir) : dir,
-                                ActionLabel = riskyScript ? "Folder" : "Buka",
+                                Subtitle = riskyScript ? (L.T("File skrip/installer (buka lokasi aman) · ", "Script/installer file (open folder safely) · ") + dir) : dir,
+                                ActionLabel = riskyScript ? "Folder" : L.T("Buka", "Open"),
                                 PreviewImage = isDir ? null : TryLoadImageThumb(file),
                                 Execute = () =>
                                 {
@@ -1474,7 +1422,7 @@ namespace AuraBar
                 Padding = new Thickness(8, 3, 8, 3),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0),
-                Child = UiHelpers.CreateText(item.ActionLabel ?? "Buka", 11, isPrimary ? Brushes.White : Theme.TextSecondary, FontWeights.SemiBold)
+                Child = UiHelpers.CreateText(item.ActionLabel ?? L.T("Buka", "Open"), 11, isPrimary ? Brushes.White : Theme.TextSecondary, FontWeights.SemiBold)
             };
             DockPanel.SetDock(badge, Dock.Right);
             dock.Children.Add(badge);

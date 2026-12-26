@@ -33,10 +33,13 @@ namespace AuraBar
     /// </summary>
     public static class ClipboardHistoryStore
     {
+        public static volatile bool PersistToDisk = true;
         private static readonly string StorePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZarkaShell", "clipboard.dat");
         private static readonly object _lock = new object();
         private const int MaxUnpinned = 20;
+        private const int MaxUnpinnedImages = 5;
+        private const int MaxImageBytes = 800 * 1024;
 
         public static List<ClipboardEntry> Load()
         {
@@ -59,6 +62,7 @@ namespace AuraBar
 
         public static void Save(List<ClipboardEntry> items)
         {
+            if (!PersistToDisk) return;
             lock (_lock)
             {
                 try
@@ -114,7 +118,7 @@ namespace AuraBar
                     encoder.Save(ms);
                     pngBytes = ms.ToArray();
                 }
-                if (pngBytes.Length == 0 || pngBytes.Length > 1500 * 1024) return false;
+                if (pngBytes.Length == 0 || pngBytes.Length > MaxImageBytes) return false;
                 string b64 = Convert.ToBase64String(pngBytes);
                 if (items.Count > 0 && items[0].IsImage && string.Equals(items[0].ImageBase64, b64, StringComparison.Ordinal))
                     return false;
@@ -124,7 +128,7 @@ namespace AuraBar
                 {
                     Id = Guid.NewGuid().ToString("N"),
                     IsImage = true,
-                    Text = string.Format("Gambar {0}×{1}", bmp.PixelWidth, bmp.PixelHeight),
+                    Text = string.Format(L.T("Gambar {0}×{1}", "Image {0}×{1}"), bmp.PixelWidth, bmp.PixelHeight),
                     ImageBase64 = b64,
                     Pinned = false,
                     CapturedUtcTicks = DateTime.UtcNow.Ticks
@@ -158,7 +162,18 @@ namespace AuraBar
         {
             if (items == null) return;
             var pinned = items.Where(x => x.Pinned).ToList();
-            var unpinned = items.Where(x => !x.Pinned).Take(MaxUnpinned).ToList();
+            var unpinned = new List<ClipboardEntry>();
+            int imgCount = 0;
+            foreach (var entry in items.Where(x => !x.Pinned))
+            {
+                if (unpinned.Count >= MaxUnpinned) break;
+                if (entry.IsImage)
+                {
+                    if (imgCount >= MaxUnpinnedImages) continue;
+                    imgCount++;
+                }
+                unpinned.Add(entry);
+            }
             items.Clear();
             items.AddRange(pinned);
             items.AddRange(unpinned);
@@ -170,6 +185,7 @@ namespace AuraBar
     /// </summary>
     public static class FileShelfStore
     {
+        public static volatile bool PersistToDisk = true;
         private static readonly string ShelfPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZarkaShell", "fileshelf.json");
         private static readonly object _lock = new object();
@@ -193,6 +209,7 @@ namespace AuraBar
 
         public static void Save(List<FileShelfItem> items)
         {
+            if (!PersistToDisk) return;
             lock (_lock)
             {
                 try

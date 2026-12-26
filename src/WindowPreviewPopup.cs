@@ -193,7 +193,7 @@ namespace AuraBar
                     Cursor = Cursors.Hand,
                     Margin = new Thickness(6, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
-                    ToolTip = "Tutup Jendela",
+                    ToolTip = L.T("Tutup Jendela", "Close Window"),
                     Child = closeTxt
                 };
                 closeBtn.MouseEnter += (s, e) => { closeBtn.Background = AuraTheme.BrushFromHex("#EF4444"); closeTxt.Foreground = Brushes.White; };
@@ -214,7 +214,7 @@ namespace AuraBar
                 // Live/cached thumbnail host (fallback text stays hidden unless DWM has no cached surface)
                 var fallbackHint = new TextBlock
                 {
-                    Text = isMin ? "Jendela diminimalkan\nKlik untuk membuka" : "Pratinjau tidak tersedia\nKlik untuk membuka",
+                    Text = isMin ? L.T("Jendela diminimalkan\nKlik untuk membuka", "Window minimized\nClick to restore") : L.T("Pratinjau tidak tersedia\nKlik untuk membuka", "Preview unavailable\nClick to open"),
                     FontFamily = UiHelpers.UiFont,
                     FontSize = 11,
                     Foreground = theme.TextSecondary,

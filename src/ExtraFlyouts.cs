@@ -27,19 +27,19 @@ namespace AuraBar
     // 1. Custom Dark-Glass Right-Click Context Menu (replaces legacy white WPF ContextMenu!)
     public class DarkGlassMenuFlyout : GlassFlyoutBase
     {
-        public DarkGlassMenuFlyout(AuraTheme theme, string headerTitle, List<GlassMenuItem> items) : base(theme, 215, 360)
+        public DarkGlassMenuFlyout(AuraTheme theme, string headerTitle, List<GlassMenuItem> items) : base(theme, 224, 430)
         {
             RootBorder.Padding = new Thickness(8);
-            var stack = new StackPanel();
+            var outer = new StackPanel();
 
             if (!string.IsNullOrEmpty(headerTitle))
             {
                 var hdr = UiHelpers.CreateText(headerTitle, 11, theme.TextSecondary, FontWeights.SemiBold);
                 hdr.Margin = new Thickness(8, 2, 8, 6);
                 hdr.TextTrimming = TextTrimming.CharacterEllipsis;
-                stack.Children.Add(hdr);
+                outer.Children.Add(hdr);
 
-                stack.Children.Add(new Border
+                outer.Children.Add(new Border
                 {
                     Height = 1,
                     Background = theme.Separator,
@@ -47,6 +47,7 @@ namespace AuraBar
                 });
             }
 
+            var stack = new StackPanel();
             foreach (var item in items)
             {
                 var itCopy = item;
@@ -62,7 +63,7 @@ namespace AuraBar
                 {
                     Background = Brushes.Transparent,
                     CornerRadius = new CornerRadius(9),
-                    Padding = new Thickness(9, 6, 9, 6),
+                    Padding = new Thickness(9, 5.5, 9, 5.5),
                     Margin = new Thickness(0, 1, 0, 1),
                     Cursor = Cursors.Hand,
                     Child = row
@@ -77,7 +78,21 @@ namespace AuraBar
                 stack.Children.Add(btn);
             }
 
-            RootBorder.Child = stack;
+            if (items != null && items.Count > 10)
+            {
+                outer.Children.Add(new SmoothScrollViewer
+                {
+                    MaxHeight = 355,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Content = stack
+                });
+            }
+            else
+            {
+                outer.Children.Add(stack);
+            }
+
+            RootBorder.Child = outer;
         }
     }
 
@@ -88,7 +103,7 @@ namespace AuraBar
             : base(theme, 315, 440)
         {
             var stack = new StackPanel();
-            var w = monitor.Weather ?? new WeatherInfo { TempC = "--", Condition = "Memuat...", City = "Lokal" };
+            var w = monitor.Weather ?? new WeatherInfo { TempC = "--", Condition = L.T("Memuat...", "Loading..."), City = L.T("Lokal", "Local") };
 
             // Top vibrant sky banner
             var bannerGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
@@ -125,15 +140,15 @@ namespace AuraBar
             statGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             statGrid.ColumnDefinitions.Add(new ColumnDefinition());
 
-            var m1 = CreateMiniMetric("Terasa", w.FeelsLikeC ?? w.TempC);
-            var m2 = CreateMiniMetric("Lembap", w.Humidity ?? "--");
-            var m3 = CreateMiniMetric("Angin", w.WindKmph ?? "--");
+            var m1 = CreateMiniMetric(L.T("Terasa", "Feels Like"), w.FeelsLikeC ?? w.TempC);
+            var m2 = CreateMiniMetric(L.T("Lembap", "Humidity"), w.Humidity ?? "--");
+            var m3 = CreateMiniMetric(L.T("Angin", "Wind"), w.WindKmph ?? "--");
             Grid.SetColumn(m1, 0); Grid.SetColumn(m2, 2); Grid.SetColumn(m3, 4);
             statGrid.Children.Add(m1); statGrid.Children.Add(m2); statGrid.Children.Add(m3);
             stack.Children.Add(statGrid);
 
             // 3-Day Forecast
-            var fcTitle = UiHelpers.CreateText("Prakiraan 3 Hari", 11.5, theme.TextSecondary, FontWeights.SemiBold);
+            var fcTitle = UiHelpers.CreateText(L.T("Prakiraan 3 Hari", "3-Day Forecast"), 11.5, theme.TextSecondary, FontWeights.SemiBold);
             fcTitle.Margin = new Thickness(2, 0, 0, 6);
             stack.Children.Add(fcTitle);
 
@@ -167,7 +182,7 @@ namespace AuraBar
             }
             else
             {
-                stack.Children.Add(UiHelpers.CreateText("Prakiraan sedang dimuat...", 11.5, theme.TextSecondary));
+                stack.Children.Add(UiHelpers.CreateText(L.T("Prakiraan sedang dimuat...", "Loading forecast..."), 11.5, theme.TextSecondary));
             }
 
             // Change city input
@@ -187,7 +202,7 @@ namespace AuraBar
                 Padding = new Thickness(8, 5, 8, 5),
                 FontSize = 12,
                 FontFamily = UiHelpers.UiFont,
-                ToolTip = "Ketik nama kota (kosongkan untuk otomatis)"
+                ToolTip = L.T("Ketik nama kota (kosongkan untuk otomatis)", "Type city name (leave blank for auto)")
             };
             Action applyCity = () =>
             {
@@ -195,12 +210,12 @@ namespace AuraBar
                 ConfigManager.Save(cfg);
                 monitor.RefreshWeatherIfNeeded(cfg.WeatherCity, true);
                 monitor.RefreshPrayerTimesIfNeeded(cfg.WeatherCity, true);
-                if (onToast != null) onToast("☁ Memperbarui cuaca & jadwal sholat" + (string.IsNullOrEmpty(cfg.WeatherCity) ? " (Otomatis)" : ": " + cfg.WeatherCity));
+                if (onToast != null) onToast(L.T("☁ Memperbarui cuaca & jadwal sholat", "☁ Updating weather & prayer times") + (string.IsNullOrEmpty(cfg.WeatherCity) ? L.T(" (Otomatis)", " (Auto)") : ": " + cfg.WeatherCity));
                 if (onWeatherChanged != null) onWeatherChanged();
                 Close();
             };
             cityBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) applyCity(); };
-            var setBtn = CreateActionButton("Ganti Kota", applyCity, true);
+            var setBtn = CreateActionButton(L.T("Ganti Kota", "Set City"), applyCity, true);
 
             Grid.SetColumn(cityBox, 0);
             Grid.SetColumn(setBtn, 2);
@@ -247,18 +262,18 @@ namespace AuraBar
             var stack = new StackPanel();
             var topDock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
 
-            var clearBtn = CreateActionButton("Bersihkan", () =>
+            var clearBtn = CreateActionButton(L.T("Bersihkan", "Clear"), () =>
             {
                 _history.RemoveAll(x => !x.Pinned);
                 ClipboardHistoryStore.Save(_history);
                 RenderItems();
-                if (_onToast != null) _onToast("✓ Clipboard non-pin dibersihkan");
+                if (_onToast != null) _onToast(L.T("Clipboard non-pin dibersihkan", "Cleared unpinned clipboard"));
             });
             clearBtn.Padding = new Thickness(8, 3, 8, 3);
             clearBtn.FontSize = 11;
             DockPanel.SetDock(clearBtn, Dock.Right);
             topDock.Children.Add(clearBtn);
-            topDock.Children.Add(UiHelpers.CreateText("Clipboard Terenkripsi (DPAPI)", 13, theme.TextPrimary, FontWeights.SemiBold));
+            topDock.Children.Add(UiHelpers.CreateText(L.T("Riwayat Clipboard", "Clipboard History"), 13, theme.TextPrimary, FontWeights.SemiBold));
             stack.Children.Add(topDock);
 
             var searchHost = new Grid { Margin = new Thickness(0, 0, 0, 8) };
@@ -271,9 +286,9 @@ namespace AuraBar
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(8, 5, 8, 5),
                 FontSize = 11.5,
-                ToolTip = "Cari riwayat teks clipboard (Enter = salin teratas)"
+                ToolTip = L.T("Cari riwayat clipboard (Enter untuk menyalin)", "Search clipboard history (Enter to copy)")
             };
-            var searchHint = UiHelpers.CreateText("Cari clipboard... (Enter = salin teratas)", 11.2, theme.TextSecondary);
+            var searchHint = UiHelpers.CreateText(L.T("Cari teks… (Enter untuk salin)", "Search text… (Enter to copy)"), 11.2, theme.TextSecondary);
             searchHint.Margin = new Thickness(10, 0, 0, 0);
             searchHint.VerticalAlignment = VerticalAlignment.Center;
             searchHint.IsHitTestVisible = false;
@@ -322,7 +337,7 @@ namespace AuraBar
                 {
                     Clipboard.SetText(entry.Text ?? "");
                 }
-                if (_onToast != null) _onToast("📋 Disalin ulang ke Clipboard!");
+                if (_onToast != null) _onToast(L.T("Disalin ulang ke Clipboard", "Copied back to Clipboard"));
             }
             catch { }
             Close();
@@ -343,8 +358,8 @@ namespace AuraBar
             {
                 _listPanel.Children.Add(UiHelpers.CreateText(
                     _history.Count == 0
-                        ? "Belum ada riwayat teks/gambar.\nTekan Ctrl+C atau Win+Shift+S — tersimpan aman dengan DPAPI."
-                        : "Tidak ada item yang cocok dengan pencarian.",
+                        ? L.T("Belum ada riwayat teks/gambar.\nTekan Ctrl+C atau Win+Shift+S untuk mulai menyimpan.", "No text or image history yet.\nPress Ctrl+C or Win+Shift+S to capture.")
+                        : L.T("Tidak ada item yang cocok dengan pencarian.", "No matching clipboard items."),
                     11.5, Theme.TextSecondary));
                 return;
             }
@@ -362,7 +377,7 @@ namespace AuraBar
                     Cursor = Cursors.Hand,
                     Margin = new Thickness(6, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
-                    ToolTip = "Hapus item"
+                    ToolTip = L.T("Hapus item", "Delete item")
                 };
                 del.MouseLeftButtonUp += (s, e) =>
                 {
@@ -378,7 +393,7 @@ namespace AuraBar
                 pinBtn.Cursor = Cursors.Hand;
                 pinBtn.Margin = new Thickness(6, 0, 2, 0);
                 pinBtn.VerticalAlignment = VerticalAlignment.Center;
-                pinBtn.ToolTip = entry.Pinned ? "Lepas Pin" : "Pin agar tidak terhapus otomatis";
+                pinBtn.ToolTip = entry.Pinned ? L.T("Lepas Sematan", "Unpin") : L.T("Sematkan agar tidak terhapus", "Pin to keep");
                 pinBtn.MouseLeftButtonUp += (s, e) =>
                 {
                     e.Handled = true;
@@ -420,7 +435,7 @@ namespace AuraBar
                     Padding = new Thickness(9, 7, 9, 7),
                     Margin = new Thickness(0, 0, 0, 5),
                     Cursor = Cursors.Hand,
-                    ToolTip = "Klik untuk salin ulang ke Clipboard",
+                    ToolTip = L.T("Klik untuk salin ulang ke Clipboard", "Click to copy back to Clipboard"),
                     Child = dock
                 };
                 card.MouseEnter += (s, e) => card.Background = Theme.PillHoverBg;
@@ -452,23 +467,23 @@ namespace AuraBar
             var stack = new StackPanel();
             var topDock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
 
-            var copyPathsBtn = CreateActionButton("Salin Path", () =>
+            var copyPathsBtn = CreateActionButton(L.T("Salin Path", "Copy Paths"), () =>
             {
                 if (_items.Count == 0) return;
                 try { Clipboard.SetText(string.Join("\r\n", _items.Select(x => x.Path))); } catch { }
-                if (_onToast != null) _onToast("📋 " + _items.Count + " path file disalin");
+                if (_onToast != null) _onToast(_items.Count + L.T(" path file disalin", " file paths copied"));
             });
             copyPathsBtn.Padding = new Thickness(8, 3, 8, 3);
             copyPathsBtn.FontSize = 11;
             copyPathsBtn.Margin = new Thickness(0, 0, 5, 0);
 
-            var clearBtn = CreateActionButton("Kosongkan", () =>
+            var clearBtn = CreateActionButton(L.T("Kosongkan", "Clear"), () =>
             {
                 _items.Clear();
                 FileShelfStore.Save(_items);
                 if (_onChanged != null) _onChanged();
                 RenderItems();
-                if (_onToast != null) _onToast("✓ File Shelf dikosongkan");
+                if (_onToast != null) _onToast(L.T("Rak File dikosongkan", "File Shelf cleared"));
             });
             clearBtn.Padding = new Thickness(8, 3, 8, 3);
             clearBtn.FontSize = 11;
@@ -476,18 +491,18 @@ namespace AuraBar
             DockPanel.SetDock(copyPathsBtn, Dock.Right);
             topDock.Children.Add(clearBtn);
             topDock.Children.Add(copyPathsBtn);
-            _titleTb = UiHelpers.CreateText("File Shelf (" + _items.Count + ")", 13, theme.TextPrimary, FontWeights.SemiBold);
+            _titleTb = UiHelpers.CreateText(L.T("Rak File (", "File Shelf (") + _items.Count + ")", 13, theme.TextPrimary, FontWeights.SemiBold);
             topDock.Children.Add(_titleTb);
             stack.Children.Add(topDock);
 
             // Drop Zone + Add button
             var dropContent = new DockPanel();
-            var addBtn = CreateActionButton("+ Tambah", () =>
+            var addBtn = CreateActionButton(L.T("+ Tambah", "+ Add"), () =>
             {
                 SuspendAutoClose = true;
                 try
                 {
-                    var dlg = new OpenFileDialog { Title = "Pilih File untuk Ditaruh di File Shelf", Multiselect = true };
+                    var dlg = new OpenFileDialog { Title = L.T("Pilih File untuk Ditaruh di Rak File", "Select Files to Add to File Shelf"), Multiselect = true };
                     if (dlg.ShowDialog() == true)
                     {
                         int added = FileShelfStore.AddPaths(_items, dlg.FileNames);
@@ -505,7 +520,7 @@ namespace AuraBar
             addBtn.FontSize = 11;
             DockPanel.SetDock(addBtn, Dock.Right);
             dropContent.Children.Add(addBtn);
-            dropContent.Children.Add(UiHelpers.CreateText("Tarik & lepas file ke sini, lalu seret keluar", 11, theme.TextSecondary));
+            dropContent.Children.Add(UiHelpers.CreateText(L.T("Seret file ke sini untuk simpan sementara", "Drop files here to hold temporarily"), 11, theme.TextSecondary));
 
             var dropZone = new Border
             {
@@ -552,10 +567,10 @@ namespace AuraBar
         {
             _listPanel.Children.Clear();
             _items.RemoveAll(x => x == null || (!File.Exists(x.Path) && !Directory.Exists(x.Path)));
-            if (_titleTb != null) _titleTb.Text = "File Shelf (" + _items.Count + ")";
+            if (_titleTb != null) _titleTb.Text = L.T("Rak File (", "File Shelf (") + _items.Count + ")";
             if (_items.Count == 0)
             {
-                _listPanel.Children.Add(UiHelpers.CreateText("Rak transit kosong.\nSeret file ke kotak di atas atau langsung ke ikon File Shelf di taskbar.", 11.5, Theme.TextSecondary));
+                _listPanel.Children.Add(UiHelpers.CreateText(L.T("Rak file kosong.\nSeret file ke sini atau ke ikon Rak File di taskbar.", "File shelf is empty.\nDrop files here or onto the File Shelf taskbar icon."), 11.5, Theme.TextSecondary));
                 return;
             }
 
@@ -589,7 +604,7 @@ namespace AuraBar
                 openBtn.Cursor = Cursors.Hand;
                 openBtn.Margin = new Thickness(6, 0, 0, 0);
                 openBtn.VerticalAlignment = VerticalAlignment.Center;
-                openBtn.ToolTip = "Buka Lokasi di Explorer";
+                openBtn.ToolTip = L.T("Buka Lokasi di Explorer", "Open Location in Explorer");
                 openBtn.MouseLeftButtonUp += (s, e) =>
                 {
                     e.Handled = true;
@@ -610,7 +625,9 @@ namespace AuraBar
                 var nameTb = UiHelpers.CreateText(item.Name ?? System.IO.Path.GetFileName(item.Path), 11.8, Theme.TextPrimary, FontWeights.SemiBold);
                 nameTb.TextTrimming = TextTrimming.CharacterEllipsis;
                 meta.Children.Add(nameTb);
-                string sub = item.IsDirectory ? "Folder · Seret keluar untuk pindahkan" : (JunkCleaner.FormatSize(item.SizeBytes) + " · Seret keluar untuk tempel");
+                string sub = item.IsDirectory
+                    ? L.T("Folder · Seret keluar untuk pindahkan", "Folder · Drag out to move")
+                    : (FormatFileSize(item.SizeBytes) + L.T(" · Seret keluar untuk tempel", " · Drag out to drop"));
                 var subTb = UiHelpers.CreateText(sub, 10, Theme.TextSecondary);
                 subTb.TextTrimming = TextTrimming.CharacterEllipsis;
                 meta.Children.Add(subTb);
@@ -623,7 +640,7 @@ namespace AuraBar
                     Padding = new Thickness(9, 6, 9, 6),
                     Margin = new Thickness(0, 0, 0, 5),
                     Cursor = Cursors.Hand,
-                    ToolTip = "Seret keluar ke folder/browser lain, atau klik untuk membuka",
+                    ToolTip = L.T("Seret keluar ke folder/browser lain, atau klik untuk membuka", "Drag out to another folder/app, or click to open"),
                     Child = dock
                 };
                 card.MouseEnter += (s, e) => card.Background = Theme.PillHoverBg;
@@ -664,6 +681,15 @@ namespace AuraBar
                 };
                 _listPanel.Children.Add(card);
             }
+        }
+
+        private static string FormatFileSize(long bytes)
+        {
+            if (bytes < 0) bytes = 0;
+            if (bytes >= 1024L * 1024L * 1024L) return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.00} GB", bytes / (1024.0 * 1024.0 * 1024.0));
+            if (bytes >= 1024L * 1024L) return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.0} MB", bytes / (1024.0 * 1024.0));
+            if (bytes >= 1024L) return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.0} KB", bytes / 1024.0);
+            return bytes + " B";
         }
     }
 
@@ -736,16 +762,16 @@ namespace AuraBar
             ctrlGrid.ColumnDefinitions.Add(new ColumnDefinition());
 
             Button startBtn = null;
-            startBtn = CreateActionButton(getIsRunning() ? "Jeda" : "Mulai", () =>
+            startBtn = CreateActionButton(getIsRunning() ? L.T("Jeda", "Pause") : L.T("Mulai", "Start"), () =>
             {
                 onToggleRun();
-                startBtn.Content = getIsRunning() ? "Jeda" : "Mulai";
+                startBtn.Content = getIsRunning() ? L.T("Jeda", "Pause") : L.T("Mulai", "Start");
                 bigTime.Text = getFormattedTime();
             }, true);
             var resetBtn = CreateActionButton("Reset", () =>
             {
                 onReset();
-                startBtn.Content = getIsRunning() ? "Jeda" : "Mulai";
+                startBtn.Content = getIsRunning() ? L.T("Jeda", "Pause") : L.T("Mulai", "Start");
                 bigTime.Text = getFormattedTime();
             });
             Grid.SetColumn(startBtn, 0);
@@ -908,16 +934,16 @@ namespace AuraBar
 
             // Header
             var hdr = new DockPanel { Margin = new Thickness(2, 0, 2, 10) };
-            var refreshBtn = UiHelpers.CreateIconButton(Theme, "\uE72C", 11, "Segarkan daftar aplikasi", BuildContent);
-            var closeBtn = UiHelpers.CreateIconButton(Theme, "\uE711", 11, "Tutup (Esc)", () => Close());
+            var refreshBtn = UiHelpers.CreateIconButton(Theme, "\uE72C", 11, L.T("Segarkan daftar aplikasi", "Refresh app list"), BuildContent);
+            var closeBtn = UiHelpers.CreateIconButton(Theme, "\uE711", 11, L.T("Tutup (Esc)", "Close (Esc)"), () => Close());
             DockPanel.SetDock(closeBtn, Dock.Right);
             DockPanel.SetDock(refreshBtn, Dock.Right);
             hdr.Children.Add(closeBtn);
             hdr.Children.Add(refreshBtn);
 
             var titleStack = new StackPanel();
-            titleStack.Children.Add(UiHelpers.CreateText("Volume Mixer", 14, Theme.TextPrimary, FontWeights.SemiBold));
-            titleStack.Children.Add(UiHelpers.CreateText("Atur volume Master & per aplikasi", 10.5, Theme.TextSecondary));
+            titleStack.Children.Add(UiHelpers.CreateText(L.T("Mixer Volume", "Volume Mixer"), 14, Theme.TextPrimary, FontWeights.SemiBold));
+            titleStack.Children.Add(UiHelpers.CreateText(L.T("Atur volume Master & per aplikasi", "Control Master & per-app volume"), 10.5, Theme.TextSecondary));
             hdr.Children.Add(titleStack);
             outer.Children.Add(hdr);
             outer.Children.Add(new Border { Height = 1, Background = Theme.Separator, Margin = new Thickness(0, 0, 0, 10) });
@@ -926,7 +952,7 @@ namespace AuraBar
             bool masterMuted = AudioController.IsMuted();
             int masterVol = AudioController.GetVolumePercent();
             outer.Children.Add(BuildVolumeRow(
-                "Master Speakers",
+                L.T("Speaker Utama", "Master Speakers"),
                 null,
                 "\uE767",
                 masterVol,
@@ -938,14 +964,14 @@ namespace AuraBar
 
             // Per-App sessions list
             var sessions = AudioController.GetActiveAppSessions();
-            var secHdr = UiHelpers.CreateText("APLIKASI AKTIF (" + sessions.Count + ")", 10, Theme.Accent, FontWeights.Bold);
+            var secHdr = UiHelpers.CreateText(L.T("APLIKASI AKTIF (", "ACTIVE APPS (") + sessions.Count + ")", 10, Theme.Accent, FontWeights.Bold);
             secHdr.Margin = new Thickness(2, 10, 0, 6);
             outer.Children.Add(secHdr);
 
             var listPanel = new StackPanel { Margin = new Thickness(0, 0, 4, 2) };
             if (sessions.Count == 0)
             {
-                listPanel.Children.Add(UiHelpers.CreateText("Belum ada aplikasi yang memutar suara.", 11.5, Theme.TextSecondary));
+                listPanel.Children.Add(UiHelpers.CreateText(L.T("Belum ada aplikasi yang memutar suara.", "No apps are currently playing audio."), 11.5, Theme.TextSecondary));
             }
             else
             {
@@ -969,7 +995,7 @@ namespace AuraBar
             outer.Children.Add(scroller);
 
             // Footer button: open Windows Sound Settings
-            var footerBtn = CreateActionButton("Pengaturan Suara Windows", () =>
+            var footerBtn = CreateActionButton(L.T("Pengaturan Suara Windows", "Windows Sound Settings"), () =>
             {
                 Close();
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:apps-volume") { UseShellExecute = true }); } catch { }
@@ -1010,7 +1036,7 @@ namespace AuraBar
                 Background = Brushes.Transparent,
                 Margin = new Thickness(0, 0, 4, 0),
                 Cursor = Cursors.Hand,
-                ToolTip = isMuted ? "Bunyikan" : "Bisukan",
+                ToolTip = isMuted ? L.T("Bunyikan", "Unmute") : L.T("Bisukan", "Mute"),
                 Child = new Grid { Children = { muteGlyph } }
             };
             muteBtn.MouseEnter += (s, e) => muteBtn.Background = Theme.PillHoverBg;
@@ -1046,7 +1072,7 @@ namespace AuraBar
                     Fill = AuraTheme.BrushFromHex("#34D399"),
                     Margin = new Thickness(6, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
-                    ToolTip = "Sedang bersuara"
+                    ToolTip = L.T("Sedang bersuara", "Playing audio")
                 });
             }
             top.Children.Add(nameRow);
@@ -1094,23 +1120,23 @@ namespace AuraBar
 
             // Header
             var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var closeBtn = UiHelpers.CreateIconButton(theme, "\uE711", 11, "Tutup (Esc)", () => Close());
+            var closeBtn = UiHelpers.CreateIconButton(theme, "\uE711", 11, L.T("Tutup (Esc)", "Close (Esc)"), () => Close());
             DockPanel.SetDock(closeBtn, Dock.Right);
             header.Children.Add(closeBtn);
             var titles = new StackPanel();
-            titles.Children.Add(UiHelpers.CreateText("Kustomisasi Tombol #" + slotNumber, 13.5, theme.TextPrimary, FontWeights.SemiBold));
-            titles.Children.Add(UiHelpers.CreateText("Pilih aplikasi, folder, URL, atau aksi sistem", 10.5, theme.TextSecondary));
+            titles.Children.Add(UiHelpers.CreateText(L.T("Atur Tombol #", "Customize Tile #") + slotNumber, 13.5, theme.TextPrimary, FontWeights.SemiBold));
+            titles.Children.Add(UiHelpers.CreateText(L.T("Pilih aplikasi, folder, URL, atau aksi sistem", "Pick an app, folder, URL, or system action"), 10.5, theme.TextSecondary));
             header.Children.Add(titles);
             stack.Children.Add(header);
 
             // Label input
-            stack.Children.Add(MakeFieldLabel(theme, "Label Tombol"));
+            stack.Children.Add(MakeFieldLabel(theme, L.T("Label Tombol", "Button Label")));
             var labelBox = MakeGlassTextBox(theme, item.Label ?? "");
             labelBox.Margin = new Thickness(0, 0, 0, 8);
             stack.Children.Add(labelBox);
 
             // Target input
-            stack.Children.Add(MakeFieldLabel(theme, "Target (.exe, Folder, https://..., atau aksi)"));
+            stack.Children.Add(MakeFieldLabel(theme, L.T("Target (.exe, Folder, https://..., atau aksi)", "Target (.exe, Folder, https://..., or action)")));
             var targetBox = MakeGlassTextBox(theme, item.Target ?? "");
             targetBox.Margin = new Thickness(0, 0, 0, 6);
             stack.Children.Add(targetBox);
@@ -1124,15 +1150,15 @@ namespace AuraBar
             browseGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             browseGrid.ColumnDefinitions.Add(new ColumnDefinition());
 
-            var pickExeBtn = CreateActionButton("Pilih Aplikasi…", () =>
+            var pickExeBtn = CreateActionButton(L.T("Pilih Aplikasi…", "Choose App…"), () =>
             {
                 SuspendAutoClose = true;
                 try
                 {
                     var dlg = new Microsoft.Win32.OpenFileDialog
                     {
-                        Title = "Pilih Aplikasi (.exe / .lnk)",
-                        Filter = "Aplikasi (*.exe;*.lnk)|*.exe;*.lnk|Semua File (*.*)|*.*"
+                        Title = L.T("Pilih Aplikasi (.exe / .lnk)", "Choose Application (.exe / .lnk)"),
+                        Filter = L.T("Aplikasi (*.exe;*.lnk)|*.exe;*.lnk|Semua File (*.*)|*.*", "Apps (*.exe;*.lnk)|*.exe;*.lnk|All Files (*.*)|*.*")
                     };
                     if (dlg.ShowDialog() == true)
                     {
@@ -1148,12 +1174,12 @@ namespace AuraBar
                     Activate();
                 }
             });
-            var pickDirBtn = CreateActionButton("Pilih Folder…", () =>
+            var pickDirBtn = CreateActionButton(L.T("Pilih Folder…", "Choose Folder…"), () =>
             {
                 SuspendAutoClose = true;
                 try
                 {
-                    using (var dlg = new System.Windows.Forms.FolderBrowserDialog { Description = "Pilih Folder untuk Tombol Control Deck" })
+                    using (var dlg = new System.Windows.Forms.FolderBrowserDialog { Description = L.T("Pilih Folder untuk Tombol Aksi", "Select Folder for Action Tile") })
                     {
                         if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath))
                         {
@@ -1177,7 +1203,7 @@ namespace AuraBar
             stack.Children.Add(browseGrid);
 
             // Built-in quick actions (2x3 pills)
-            stack.Children.Add(MakeFieldLabel(theme, "Aksi Cepat Sistem"));
+            stack.Children.Add(MakeFieldLabel(theme, L.T("Aksi Cepat Sistem", "System Quick Actions")));
             var presetGrid = new Grid { Margin = new Thickness(0, 2, 0, 10) };
             presetGrid.ColumnDefinitions.Add(new ColumnDefinition());
             presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
@@ -1189,12 +1215,12 @@ namespace AuraBar
             presetGrid.RowDefinitions.Add(new RowDefinition());
 
             string[,] builtins = {
-                { "Unduhan",  "downloads", "\uE896" },
-                { "Browser",  "browser",   "\uE774" },
-                { "Terminal", "terminal",  "\uE756" },
-                { "Cuplik",   "snip",      "\uE722" },
-                { "Setelan",  "settings",  "\uE713" },
-                { "Kunci",    "lock",      "\uE72E" }
+                { L.T("Unduhan", "Downloads"), "downloads", "\uE896" },
+                { "Browser",                   "browser",   "\uE774" },
+                { "Terminal",                  "terminal",  "\uE756" },
+                { L.T("Cuplik", "Snip"),       "snip",      "\uE722" },
+                { L.T("Setelan", "Settings"),  "settings",  "\uE713" },
+                { L.T("Kunci", "Lock"),        "lock",      "\uE72E" }
             };
             for (int i = 0; i < 6; i++)
             {
@@ -1216,7 +1242,7 @@ namespace AuraBar
             stack.Children.Add(presetGrid);
 
             // Accent color picker (8 glowing colors)
-            stack.Children.Add(MakeFieldLabel(theme, "Warna Aksen"));
+            stack.Children.Add(MakeFieldLabel(theme, L.T("Warna Aksen", "Accent Color")));
             var colorWrap = new WrapPanel { Margin = new Thickness(0, 2, 0, 14) };
             string[] colors = { "#F59E0B", "#38BDF8", "#34D399", "#EC4899", "#A78BFA", "#60A5FA", "#F97316", "#2DD4BF" };
             var dots = new List<Tuple<string, Border>>();
@@ -1251,12 +1277,12 @@ namespace AuraBar
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             footer.ColumnDefinitions.Add(new ColumnDefinition());
 
-            var resetBtn = CreateActionButton("Reset 6 Tombol", () =>
+            var resetBtn = CreateActionButton(L.T("Reset 6 Tombol", "Reset 6 Tiles"), () =>
             {
                 Close();
                 if (onResetAll != null) onResetAll();
             });
-            var saveBtn = CreateActionButton("Simpan", () =>
+            var saveBtn = CreateActionButton(L.T("Simpan", "Save"), () =>
             {
                 string newLbl = (labelBox.Text ?? "").Trim();
                 string newTgt = (targetBox.Text ?? "").Trim();
@@ -1278,7 +1304,7 @@ namespace AuraBar
                 if (!ConfigManager.IsSafeLocalOrWebTarget(newTgt))
                 {
                     targetBox.BorderBrush = AuraTheme.BrushFromHex("#F87171");
-                    targetBox.ToolTip = "Target ditolak: hanya mendukung file/folder lokal, https://, atau aksi sistem.";
+                    targetBox.ToolTip = L.T("Target ditolak: hanya mendukung file/folder lokal, https://, atau aksi sistem.", "Target rejected: only local files/folders, https://, or system actions are allowed.");
                     return;
                 }
 
@@ -1300,7 +1326,7 @@ namespace AuraBar
 
         private static bool IsBuiltinLabel(string s)
         {
-            string[] names = { "Unduhan", "Browser", "Terminal", "Cuplik", "Setelan", "Kunci" };
+            string[] names = { "Unduhan", "Downloads", "Browser", "Terminal", "Cuplik", "Snip", "Setelan", "Settings", "Kunci", "Lock" };
             return names.Any(n => string.Equals(n, s.Trim(), StringComparison.OrdinalIgnoreCase));
         }
 
@@ -1344,15 +1370,15 @@ namespace AuraBar
             bannerGrad.Freeze();
 
             var topDock = new DockPanel();
-            var closeBtn = UiHelpers.CreateIconButton(theme, "\uE711", 10.5, "Tutup (Esc)", () => Close());
+            var closeBtn = UiHelpers.CreateIconButton(theme, "\uE711", 10.5, L.T("Tutup (Esc)", "Close (Esc)"), () => Close());
             closeBtn.Background = AuraTheme.BrushFromHex("#28FFFFFF");
             DockPanel.SetDock(closeBtn, Dock.Right);
             topDock.Children.Add(closeBtn);
 
             var titleStack = new StackPanel();
-            string city = (pt != null && !string.IsNullOrEmpty(pt.City)) ? pt.City : (string.IsNullOrWhiteSpace(cfg.WeatherCity) ? "Lokal" : cfg.WeatherCity);
-            titleStack.Children.Add(UiHelpers.CreateText("Jadwal Sholat · " + city, 14, Brushes.White, FontWeights.Bold));
-            string nextSum = (pt != null && pt.Loaded) ? pt.GetNextPrayerSummary() : "Memuat jadwal Kemenag RI...";
+            string city = (pt != null && !string.IsNullOrEmpty(pt.City)) ? pt.City : (string.IsNullOrWhiteSpace(cfg.WeatherCity) ? L.T("Lokal", "Local") : cfg.WeatherCity);
+            titleStack.Children.Add(UiHelpers.CreateText(L.T("Jadwal Sholat · ", "Prayer Times · ") + city, 14, Brushes.White, FontWeights.Bold));
+            string nextSum = (pt != null && pt.Loaded) ? pt.GetNextPrayerSummary() : L.T("Memuat jadwal Kemenag RI...", "Loading prayer schedule...");
             titleStack.Children.Add(UiHelpers.CreateText("Kemenag RI · " + nextSum, 11, AuraTheme.BrushFromHex("#D1FAE5")));
             topDock.Children.Add(titleStack);
 
@@ -1399,23 +1425,21 @@ namespace AuraBar
                         Margin = new Thickness(0, 0, 9, 0),
                         VerticalAlignment = VerticalAlignment.Center
                     });
-                    left.Children.Add(UiHelpers.CreateText(name, 12.5,
+                    left.Children.Add(UiHelpers.CreateText(L.PrayerDisplayName(name), 12.5,
                         isNext ? theme.TextPrimary : (passed ? theme.TextSecondary : theme.TextPrimary),
                         isNext ? FontWeights.SemiBold : FontWeights.Medium));
 
                     if (isNext)
                     {
                         var diff = t - now;
-                        string rem = diff.TotalHours >= 1
-                            ? string.Format("{0}j {1}m", (int)diff.TotalHours, diff.Minutes)
-                            : string.Format("{0}m", Math.Max(1, (int)Math.Ceiling(diff.TotalMinutes)));
+                        string rem = L.FormatRemainingCompact(diff);
                         left.Children.Add(new Border
                         {
                             Background = AuraTheme.BrushFromHex("#2434D399"),
                             CornerRadius = new CornerRadius(6),
                             Padding = new Thickness(6, 1.5, 6, 1.5),
                             Margin = new Thickness(8, 0, 0, 0),
-                            Child = UiHelpers.CreateText("Berikutnya · " + rem, 9.8, AuraTheme.BrushFromHex("#6EE7B7"), FontWeights.SemiBold)
+                            Child = UiHelpers.CreateText(L.T("Berikutnya · ", "Next · ") + rem, 9.8, AuraTheme.BrushFromHex("#6EE7B7"), FontWeights.SemiBold)
                         });
                     }
                     row.Children.Add(left);
@@ -1435,13 +1459,13 @@ namespace AuraBar
             }
             else
             {
-                var empty = UiHelpers.CreateText("Jadwal sholat belum dimuat. Pastikan koneksi internet aktif lalu klik Muat Ulang.", 11.5, theme.TextSecondary);
+                var empty = UiHelpers.CreateText(L.T("Jadwal sholat belum dimuat. Pastikan koneksi internet aktif lalu klik Muat Ulang.", "Prayer schedule not loaded yet. Check your internet connection and click Reload."), 11.5, theme.TextSecondary);
                 empty.TextWrapping = TextWrapping.Wrap;
                 empty.Margin = new Thickness(4, 6, 4, 10);
                 stack.Children.Add(empty);
             }
 
-            var refreshBtn = CreateActionButton("Muat Ulang Jadwal", () =>
+            var refreshBtn = CreateActionButton(L.T("Muat Ulang Jadwal", "Reload Schedule"), () =>
             {
                 monitor.RefreshPrayerTimesIfNeeded(cfg.WeatherCity, true);
                 if (onRefresh != null) onRefresh();
@@ -1451,293 +1475,6 @@ namespace AuraBar
             stack.Children.Add(refreshBtn);
 
             RootBorder.Child = stack;
-        }
-    }
-
-    // 9. 1-Click Permanent System Junk Cleaner Flyout (%TEMP%, Windows Temp, Prefetch, Crash/WER, Cache, Recent, Recycle Bin)
-    public class JunkCleanerFlyout : GlassFlyoutBase
-    {
-        private readonly Action<string> _onToast;
-        private readonly Action _onCleaned;
-        private readonly StackPanel _catListPanel;
-        private readonly TextBlock _summaryTb;
-        private readonly TextBlock _statusTb;
-        private readonly Button _cleanBtn;
-        private readonly Button _rescanBtn;
-        private readonly Dictionary<string, CheckBox> _checks = new Dictionary<string, CheckBox>();
-        private List<JunkCategoryInfo> _categories = new List<JunkCategoryInfo>();
-        private bool _busy;
-
-        public JunkCleanerFlyout(AuraTheme theme, Action<string> onToast = null, Action onCleaned = null)
-            : base(theme, 368, 505)
-        {
-            _onToast = onToast;
-            _onCleaned = onCleaned;
-
-            var root = new StackPanel();
-
-            // Header
-            var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var closeBtn = UiHelpers.CreateIconButton(theme, "\uE711", 11, "Tutup (Esc)", () => { if (!_busy) Close(); });
-            DockPanel.SetDock(closeBtn, Dock.Right);
-            hdr.Children.Add(closeBtn);
-
-            var badgeGlyph = UiHelpers.CreateGlyph("\uE74D", 15, theme.Accent);
-            badgeGlyph.HorizontalAlignment = HorizontalAlignment.Center;
-            badgeGlyph.VerticalAlignment = VerticalAlignment.Center;
-            var badge = new Border
-            {
-                Width = 34,
-                Height = 34,
-                CornerRadius = new CornerRadius(11),
-                Background = theme.AccentSoft,
-                BorderBrush = theme.Accent,
-                BorderThickness = new Thickness(1),
-                Margin = new Thickness(0, 0, 10, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new Grid { Children = { badgeGlyph } }
-            };
-            DockPanel.SetDock(badge, Dock.Left);
-            hdr.Children.Add(badge);
-
-            var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            titleStack.Children.Add(UiHelpers.CreateText("Pembersih Sampah Permanen", 13.5, theme.TextPrimary, FontWeights.Bold));
-            var hdrSub = UiHelpers.CreateText("Hapus %TEMP%, temp & prefetch tanpa Recycle Bin", 10.2, theme.TextSecondary);
-            hdrSub.TextTrimming = TextTrimming.CharacterEllipsis;
-            hdrSub.MaxWidth = 262;
-            titleStack.Children.Add(hdrSub);
-            hdr.Children.Add(titleStack);
-            root.Children.Add(hdr);
-
-            // Live Scan Summary Banner
-            _summaryTb = UiHelpers.CreateText("Memindai folder sampah Windows...", 12, theme.Accent, FontWeights.SemiBold);
-            _statusTb = UiHelpers.CreateText("File yang dihapus hilang permanen (tidak masuk Recycle Bin).", 10.3, theme.TextSecondary);
-            _statusTb.TextWrapping = TextWrapping.Wrap;
-            _statusTb.Margin = new Thickness(0, 2, 0, 0);
-            var bannerStack = new StackPanel();
-            bannerStack.Children.Add(_summaryTb);
-            bannerStack.Children.Add(_statusTb);
-            root.Children.Add(new Border
-            {
-                Background = theme.PillBg,
-                BorderBrush = theme.BorderStroke,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(11),
-                Padding = new Thickness(11, 8, 11, 8),
-                Margin = new Thickness(0, 0, 0, 10),
-                Child = bannerStack
-            });
-
-            _catListPanel = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
-            var scroller = new SmoothScrollViewer
-            {
-                MaxHeight = 258,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = _catListPanel
-            };
-            root.Children.Add(scroller);
-
-            // Footer buttons
-            var btnGrid = new Grid { Margin = new Thickness(0, 10, 0, 0) };
-            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            _cleanBtn = CreateActionButton("Hapus Permanen Sekarang", RunCleanAsync, true);
-            _cleanBtn.FontWeight = FontWeights.SemiBold;
-            _cleanBtn.Padding = new Thickness(12, 8, 12, 8);
-            _cleanBtn.IsEnabled = false;
-
-            _rescanBtn = CreateActionButton("Pindai Ulang", StartScanAsync, false);
-            _rescanBtn.Padding = new Thickness(11, 8, 11, 8);
-
-            Grid.SetColumn(_cleanBtn, 0);
-            Grid.SetColumn(_rescanBtn, 2);
-            btnGrid.Children.Add(_cleanBtn);
-            btnGrid.Children.Add(_rescanBtn);
-            root.Children.Add(btnGrid);
-
-            RootBorder.Child = root;
-
-            // Pre-render placeholders immediately so window height is stable from frame 1 (zero position jump)
-            _categories = JunkCleaner.GetCategories();
-            RenderCategories(true);
-            Loaded += (s, e) => StartScanAsync();
-        }
-
-        private async void StartScanAsync()
-        {
-            if (_busy) return;
-            _busy = true;
-            _cleanBtn.IsEnabled = false;
-            _rescanBtn.IsEnabled = false;
-            _summaryTb.Text = "Memindai folder sampah...";
-            _summaryTb.Foreground = Theme.Accent;
-
-            try
-            {
-                _categories = await JunkCleaner.ScanAllAsync();
-                RenderCategories(false);
-            }
-            catch (Exception ex)
-            {
-                _summaryTb.Text = "Gagal memindai: " + ex.Message;
-            }
-            finally
-            {
-                _busy = false;
-                _cleanBtn.IsEnabled = true;
-                _rescanBtn.IsEnabled = true;
-            }
-        }
-
-        private void RenderCategories(bool scanningPlaceholder)
-        {
-            var prevChecked = new Dictionary<string, bool>();
-            foreach (var kv in _checks)
-                prevChecked[kv.Key] = kv.Value.IsChecked == true;
-            _checks.Clear();
-            _catListPanel.Children.Clear();
-
-            foreach (var cat in _categories)
-            {
-                bool isChecked = prevChecked.ContainsKey(cat.Id) ? prevChecked[cat.Id] : cat.DefaultEnabled;
-
-                var row = new DockPanel();
-                string sizeStr = scanningPlaceholder
-                    ? "..."
-                    : (cat.NeedsElevationToScan
-                        ? "Admin (UAC)"
-                        : (cat.ScannedFiles > 0 ? JunkCleaner.FormatSize(cat.ScannedBytes) : "Bersih"));
-                var sizeTb = UiHelpers.CreateText(sizeStr, 11,
-                    (!scanningPlaceholder && cat.NeedsElevationToScan) ? Theme.Accent
-                    : (!scanningPlaceholder && cat.ScannedBytes > 50 * 1024 * 1024 ? AuraTheme.BrushFromHex("#FBBF24") : Theme.TextSecondary),
-                    FontWeights.SemiBold);
-                sizeTb.VerticalAlignment = VerticalAlignment.Center;
-                sizeTb.Margin = new Thickness(8, 0, 0, 0);
-                DockPanel.SetDock(sizeTb, Dock.Right);
-                row.Children.Add(sizeTb);
-
-                var cb = new CheckBox
-                {
-                    IsChecked = isChecked,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 8, 0)
-                };
-                cb.Checked += (s, e) => UpdateSelectedSummary();
-                cb.Unchecked += (s, e) => UpdateSelectedSummary();
-                _checks[cat.Id] = cb;
-                DockPanel.SetDock(cb, Dock.Left);
-                row.Children.Add(cb);
-
-                var txtStack = new StackPanel();
-                txtStack.Children.Add(UiHelpers.CreateText(cat.Name, 11.8, Theme.TextPrimary, FontWeights.SemiBold));
-                string sub = (scanningPlaceholder || cat.NeedsElevationToScan)
-                    ? cat.Description
-                    : (cat.ScannedFiles > 0 ? (cat.ScannedFiles + " item · " + cat.Description) : cat.Description);
-                var subTb = UiHelpers.CreateText(sub, 9.8, Theme.TextSecondary);
-                subTb.TextTrimming = TextTrimming.CharacterEllipsis;
-                txtStack.Children.Add(subTb);
-                row.Children.Add(txtStack);
-
-                var card = new Border
-                {
-                    Background = Theme.PillBg,
-                    CornerRadius = new CornerRadius(9),
-                    Padding = new Thickness(9, 7, 10, 7),
-                    Margin = new Thickness(0, 0, 0, 5),
-                    Cursor = Cursors.Hand,
-                    Child = row
-                };
-                card.MouseLeftButtonUp += (s, e) =>
-                {
-                    if (e.OriginalSource is CheckBox) return;
-                    cb.IsChecked = !(cb.IsChecked == true);
-                };
-                _catListPanel.Children.Add(card);
-            }
-
-            if (!scanningPlaceholder) UpdateSelectedSummary();
-        }
-
-        private void UpdateSelectedSummary()
-        {
-            long bytes = 0;
-            int files = 0;
-            int adminCount = 0;
-            foreach (var cat in _categories)
-            {
-                CheckBox cb;
-                if (_checks.TryGetValue(cat.Id, out cb) && cb.IsChecked == true)
-                {
-                    bytes += cat.ScannedBytes;
-                    files += cat.ScannedFiles;
-                    if (cat.NeedsElevationToScan) adminCount++;
-                }
-            }
-            string adminNote = adminCount > 0 ? (" + " + adminCount + " folder Admin") : "";
-            _summaryTb.Text = "Siap dihapus permanen: " + JunkCleaner.FormatSize(bytes) + " (" + files + " file" + adminNote + ")";
-        }
-
-        private async void RunCleanAsync()
-        {
-            if (_busy) return;
-            var ids = new List<string>();
-            foreach (var kv in _checks)
-            {
-                if (kv.Value.IsChecked == true) ids.Add(kv.Key);
-            }
-            if (ids.Count == 0)
-            {
-                _statusTb.Text = "Pilih minimal satu kategori sampah terlebih dahulu.";
-                return;
-            }
-
-            _busy = true;
-            SuspendAutoClose = true;
-            _cleanBtn.IsEnabled = false;
-            _rescanBtn.IsEnabled = false;
-            _cleanBtn.Content = "Menghapus permanen...";
-            _summaryTb.Text = "Menghapus file sampah langsung (tanpa Recycle Bin)...";
-            _summaryTb.Foreground = Theme.Accent;
-
-            try
-            {
-                var res = await JunkCleaner.CleanCategoriesAsync(ids, true);
-                string freed = JunkCleaner.FormatSize(res.DeletedBytes);
-                _summaryTb.Foreground = AuraTheme.BrushFromHex("#34D399");
-                _summaryTb.Text = "✓ " + freed + " dihapus permanen (" + res.DeletedFiles + " file, " + res.DeletedDirs + " folder)";
-                string note = res.SkippedInUse > 0
-                    ? (res.SkippedInUse + " file sedang dipakai sistem/aplikasi dilewati dengan aman.")
-                    : "Semua sampah terpilih berhasil dibersihkan permanen.";
-                if (res.ElevationCancelled)
-                    note += " (Izin Admin/UAC dibatalkan — folder Prefetch/sistem dilewati)";
-                _statusTb.Text = note;
-
-                if (_onToast != null)
-                    _onToast("🗑 " + freed + " sampah dihapus permanen (" + res.DeletedFiles + " file)");
-                if (_onCleaned != null)
-                    _onCleaned();
-
-                _categories = await JunkCleaner.ScanAllAsync();
-                RenderCategories(false);
-                _summaryTb.Foreground = AuraTheme.BrushFromHex("#34D399");
-                _summaryTb.Text = "✓ Selesai! " + freed + " dihapus permanen (" + res.DeletedFiles + " file)";
-            }
-            catch (Exception ex)
-            {
-                _summaryTb.Foreground = AuraTheme.BrushFromHex("#F87171");
-                _summaryTb.Text = "Gagal membersihkan: " + ex.Message;
-            }
-            finally
-            {
-                _cleanBtn.Content = "Hapus Permanen Sekarang";
-                _cleanBtn.IsEnabled = true;
-                _rescanBtn.IsEnabled = true;
-                _busy = false;
-                SuspendAutoClose = false;
-                try { Activate(); } catch { }
-            }
         }
     }
 }

@@ -39,7 +39,7 @@ namespace AuraBar
         private readonly Func<bool> _isTimerRunning;
         private readonly Action _onToggleTimer;
         private readonly Action<string> _onPinnedChanged;
-        private readonly Action<string> _onJunkCleaned;
+        private readonly Action _onLanguageToggled;
 
         private WallpaperSurfaceInfo _surface = new WallpaperSurfaceInfo { IsLightRegion = false };
         private int _activePage = 0; // 0 = Home, 1 = Planner, 2 = System
@@ -63,12 +63,12 @@ namespace AuraBar
         private DropShadowEffect _heroTextShadow;
 
         // Frozen semantic PhoneBox metric brushes (zero per-tick allocations!)
-        private static readonly Color ColTeal = Color.FromRgb(45, 212, 191);     // CPU
-        private static readonly Color ColViolet = Color.FromRgb(167, 139, 250);  // RAM
-        private static readonly Color ColAmber = Color.FromRgb(245, 158, 11);    // Network
-        private static readonly Color ColSky = Color.FromRgb(56, 189, 248);      // Storage / Info
+        private static readonly Color ColTeal = Color.FromRgb(94, 234, 212);     // CPU (crisp over dark/sunset)
+        private static readonly Color ColViolet = Color.FromRgb(196, 181, 253);  // RAM (high-legibility lavender)
+        private static readonly Color ColAmber = Color.FromRgb(252, 211, 77);    // Network
+        private static readonly Color ColSky = Color.FromRgb(125, 211, 252);     // Storage / Info
         private static readonly Color ColEmerald = Color.FromRgb(52, 211, 153);  // Battery / Online
-        private static readonly Color ColRose = Color.FromRgb(236, 72, 153);     // Media source tag
+        private static readonly Color ColRose = Color.FromRgb(244, 114, 182);    // Media source tag
         private static readonly SolidColorBrush BrTeal = FrozenBrush(ColTeal);
         private static readonly SolidColorBrush BrViolet = FrozenBrush(ColViolet);
         private static readonly SolidColorBrush BrAmber = FrozenBrush(ColAmber);
@@ -145,14 +145,19 @@ namespace AuraBar
 
         private Border _hitRoot;
         private Border _peekPill;
+        private Border _dotsCapsule;
         private Grid _pageHost;
         private StackPanel _dotsPanel;
         private Grid _deckRailGrid;
         private Border _shortcutsCard;
+        private ScrollViewer _shortcutsScroll;
+        private Border _shortcutsPrevBtn;
+        private Border _shortcutsNextBtn;
         private StackPanel _shortcutsStrip;
         private TextBlock _shortcutsCountTb;
         private string _shortcutsSig = "";
         private int _shortcutsPollTick = 0;
+        private int _lastPendingAgendaCount = -1;
 
         // Page 0 (Home) live controls
         private TextBlock _statusStripTb;
@@ -261,6 +266,52 @@ namespace AuraBar
             safeHeight = Math.Max(280.0, safeBottom - safeTop);
         }
 
+        private double HudScaleFactor
+        {
+            get
+            {
+                int p = (_cfg != null && _cfg.HudScalePercent >= 80 && _cfg.HudScalePercent <= 115) ? _cfg.HudScalePercent : 100;
+                return p / 100.0;
+            }
+        }
+
+        private bool HasAnyHomeStatCard
+        {
+            get
+            {
+                if (_cfg == null) return true;
+                return _cfg.ShowHudStats && (_cfg.ShowHudCpuCard || _cfg.ShowHudRamCard || _cfg.ShowHudNetCard || _cfg.ShowHudStorageCard);
+            }
+        }
+
+        private int VisibleHomeStatCardCount
+        {
+            get
+            {
+                if (_cfg == null) return 4;
+                if (!_cfg.ShowHudStats) return 0;
+                int n = 0;
+                if (_cfg.ShowHudCpuCard) n++;
+                if (_cfg.ShowHudRamCard) n++;
+                if (_cfg.ShowHudNetCard) n++;
+                if (_cfg.ShowHudStorageCard) n++;
+                return n;
+            }
+        }
+
+        private double ShortcutShelfHeight
+        {
+            get
+            {
+                var mon = _targetMonitor ?? MonitorManager.ResolveHudTarget(_cfg, _barMonitor);
+                double safeLeft, safeTop, safeW, safeH;
+                GetSafeDesktopZoneDip(mon, out safeLeft, out safeTop, out safeW, out safeH);
+                double baseH = safeH < 660.0 ? 84.0 : 92.0;
+                double s = Math.Max(0.88, Math.Min(1.06, HudScaleFactor));
+                return Math.Round(baseH * s);
+            }
+        }
+
         private double MainStageHeight
         {
             get
@@ -270,14 +321,19 @@ namespace AuraBar
                 GetSafeDesktopZoneDip(mon, out safeLeft, out safeTop, out safeW, out safeH);
 
                 bool hasShelf = _cfg == null || _cfg.ShowHudShortcutsShelf;
-                double shelfReserve = hasShelf ? (ShortcutShelfHeight + 10.0) : 0.0;
-                double dotsReserve = hasShelf ? 42.0 : 34.0;
-                double ideal = Math.Round(Math.Min(432.0, Math.Max(220.0, safeH * 0.67)));
-                double maxFit = Math.Max(210.0, Math.Round(safeH - dotsReserve - shelfReserve - 24.0));
+                double shelfReserve = hasShelf ? (ShortcutShelfHeight + 12.0) : 0.0;
+                double dotsReserve = hasShelf ? 46.0 : 38.0;
+                double maxFit = Math.Max(230.0, Math.Round(safeH - dotsReserve - shelfReserve - 16.0));
+                double scale = HudScaleFactor;
+                if (_activePage == 0 && !HasAnyHomeStatCard)
+                {
+                    double compactH = Math.Round(Math.Min(308.0, Math.Max(214.0, safeH * 0.46 * scale)));
+                    return Math.Min(compactH, maxFit);
+                }
+                double ideal = Math.Round(Math.Min(480.0, Math.Max(240.0, safeH * 0.69 * scale)));
                 return Math.Min(ideal, maxFit);
             }
         }
-        private const double ShortcutShelfHeight = 94;
 
         public DesktopWidgetWindow(
             AuraTheme theme,
@@ -292,7 +348,7 @@ namespace AuraBar
             Func<bool> isTimerRunning = null,
             Action onToggleTimer = null,
             Action<string> onPinnedChanged = null,
-            Action<string> onJunkCleaned = null)
+            Action onLanguageToggled = null)
         {
             _theme = theme;
             _cfg = cfg;
@@ -306,7 +362,7 @@ namespace AuraBar
             _isTimerRunning = isTimerRunning;
             _onToggleTimer = onToggleTimer;
             _onPinnedChanged = onPinnedChanged;
-            _onJunkCleaned = onJunkCleaned;
+            _onLanguageToggled = onLanguageToggled;
 
             Title = "ZarkaShell Wallpaper HUD";
             WindowStyle = WindowStyle.None;
@@ -397,8 +453,10 @@ namespace AuraBar
             double safeLeft, safeTop, safeW, safeH;
             GetSafeDesktopZoneDip(mon, out safeLeft, out safeTop, out safeW, out safeH);
             double minW = Math.Min(560.0, Math.Max(420.0, safeW - 24.0));
-            double target = Math.Round(safeW * 0.90);
-            return Math.Round(Math.Min(Math.Min(1360.0, safeW - 32.0), Math.Max(minW, target)));
+            double scale = HudScaleFactor;
+            double maxCap = scale > 1.04 ? Math.Min(1520.0, safeW - 20.0) : Math.Min(1360.0, safeW - 32.0);
+            double target = Math.Round(safeW * 0.90 * scale);
+            return Math.Round(Math.Min(maxCap, Math.Max(minW, target)));
         }
 
         private double MainStageWidth
@@ -488,31 +546,31 @@ namespace AuraBar
             }
             else
             {
-                byte aTop = (byte)Math.Max(16, Math.Min(232, Math.Round(235.0 * hudOp)));
-                byte aBot = (byte)Math.Max(22, Math.Min(244, Math.Round(252.0 * hudOp)));
+                byte aTop = (byte)Math.Max(58, Math.Min(234, Math.Round(42.0 + 198.0 * hudOp)));
+                byte aBot = (byte)Math.Max(78, Math.Min(246, Math.Round(60.0 + 194.0 * hudOp)));
                 var bg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-                bg.GradientStops.Add(new GradientStop(Color.FromArgb(aTop, 15, 18, 28), 0.0));
-                bg.GradientStops.Add(new GradientStop(Color.FromArgb(aBot, 10, 12, 20), 1.0));
+                bg.GradientStops.Add(new GradientStop(Color.FromArgb(aTop, 14, 17, 27), 0.0));
+                bg.GradientStops.Add(new GradientStop(Color.FromArgb(aBot, 9, 11, 19), 1.0));
                 bg.Freeze();
                 _cardBg = bg;
                 _heroMediaBg = CreateHeroMediaBrush(_lastMediaAccent);
-                _cardBorder = AuraTheme.BrushFromHex(lowOp ? "#2EFFFFFF" : "#1CFFFFFF");
-                _cardHoverBorder = AuraTheme.BrushFromHex("#44FFFFFF");
-                _trackBg = AuraTheme.BrushFromHex("#26FFFFFF");
+                _cardBorder = AuraTheme.BrushFromHex(lowOp ? "#34FFFFFF" : "#22FFFFFF");
+                _cardHoverBorder = AuraTheme.BrushFromHex("#52FFFFFF");
+                _trackBg = AuraTheme.BrushFromHex("#2EFFFFFF");
                 _inkPrimary = AuraTheme.BrushFromHex("#F8FAFC");
                 _inkSecondary = AuraTheme.BrushFromHex("#E2E8F0");
                 _inkMuted = AuraTheme.BrushFromHex("#CBD5E1");
-                _inkDim = AuraTheme.BrushFromHex("#64748B");
-                _cardShadow = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Direction = 270, Opacity = 0.36 * Math.Max(0.35, hudOp), Color = Colors.Black };
+                _inkDim = AuraTheme.BrushFromHex("#94A3B8");
+                _cardShadow = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Direction = 270, Opacity = 0.38 * Math.Max(0.4, hudOp), Color = Colors.Black };
                 _cardShadow.Freeze();
             }
 
             _heroTextShadow = new DropShadowEffect
             {
-                BlurRadius = _surface.IsLightRegion ? 8 : 12,
+                BlurRadius = _surface.IsLightRegion ? 8 : 14,
                 ShadowDepth = 1.5,
                 Direction = 270,
-                Opacity = _surface.IsLightRegion ? 0.45 : 0.65,
+                Opacity = _surface.IsLightRegion ? 0.45 : 0.78,
                 Color = _surface.IsLightRegion ? Colors.White : Colors.Black
             };
             _heroTextShadow.Freeze();
@@ -734,20 +792,33 @@ namespace AuraBar
 
             outer.Children.Add(splitGrid);
 
-            // PhoneBox-style page indicator dots + subtle labels (centered right under the main stage)
-            var dotsWrap = new Grid { Margin = new Thickness(0, 12, showRail ? (DeckRailWidth + DeckRailGap) : 0, _cfg.ShowHudShortcutsShelf ? 12 : 4) };
+            // PhoneBox-style page indicator dots + quick controls inside a unified frosted pill capsule
+            var dotsWrap = new Grid { Margin = new Thickness(0, 10, showRail ? (DeckRailWidth + DeckRailGap) : 0, _cfg.ShowHudShortcutsShelf ? 10 : 4) };
             _dotsPanel = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Cursor = Cursors.Hand
+                VerticalAlignment = VerticalAlignment.Center
             };
-            _dotsPanel.MouseWheel += (s, e) =>
+            _dotsCapsule = new Border
+            {
+                Background = _cardBg,
+                BorderBrush = _cardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(15),
+                Padding = new Thickness(5, 3, 5, 3),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Cursor = Cursors.Hand,
+                Effect = _cardShadow,
+                Child = _dotsPanel
+            };
+            _dotsCapsule.MouseWheel += (s, e) =>
             {
                 e.Handled = true;
                 SwitchPage((_activePage + (e.Delta < 0 ? 1 : 2)) % 3);
             };
-            dotsWrap.Children.Add(_dotsPanel);
+            _hudSurfaceCards.Add(_dotsCapsule);
+            dotsWrap.Children.Add(_dotsCapsule);
             outer.Children.Add(dotsWrap);
 
             // Bottom Horizontal Desktop Shortcuts Glass Shelf (optional via ShowHudShortcutsShelf)
@@ -788,25 +859,25 @@ namespace AuraBar
         {
             var dock = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
 
-            // Left compact header badge: SHORTCUTS (N) + open Desktop folder icon
+            // Left compact header badge: PINTASAN / SHORTCUTS (N) + open Desktop folder icon
             var leftMeta = new StackPanel
             {
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(4, 0, 14, 0),
-                Width = 92
+                Margin = new Thickness(4, 0, 12, 0),
+                Width = 86
             };
             leftMeta.Children.Add(new TextBlock
             {
-                Text = "SHORTCUTS",
+                Text = L.T("PINTASAN", "SHORTCUTS"),
                 FontSize = 10.5,
                 FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(ColSky)
+                Foreground = SemBrSky
             });
 
-            var subRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 5, 0, 0) };
+            var subRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
             _shortcutsCountTb = new TextBlock
             {
-                Text = "0 item",
+                Text = L.T("0 item", "0 items"),
                 FontSize = 11,
                 FontWeight = FontWeights.Medium,
                 Foreground = _inkMuted,
@@ -820,9 +891,9 @@ namespace AuraBar
                 Height = 22,
                 CornerRadius = new CornerRadius(11),
                 Background = Brushes.Transparent,
-                Margin = new Thickness(6, 0, 0, 0),
+                Margin = new Thickness(5, 0, 0, 0),
                 Cursor = Cursors.Hand,
-                ToolTip = "Buka Folder Desktop (tambah / atur shortcut)",
+                ToolTip = L.T("Buka Folder Desktop", "Open Desktop Folder"),
                 Child = new Grid { Children = { openDirGlyph } }
             };
             openDirBtn.MouseEnter += (s, e) => { openDirBtn.Background = _trackBg; openDirGlyph.Foreground = _inkPrimary; };
@@ -844,13 +915,34 @@ namespace AuraBar
             var vDiv = new Border
             {
                 Width = 1,
-                Height = 46,
+                Height = 42,
                 Background = _cardBorder,
-                Margin = new Thickness(0, 0, 12, 0),
+                Margin = new Thickness(0, 0, 10, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
             DockPanel.SetDock(vDiv, Dock.Left);
             dock.Children.Add(vDiv);
+
+            // Optional horizontal scroll chevrons (auto-shown only when shortcuts overflow!)
+            _shortcutsPrevBtn = CreateShelfScrollButton("\uE76B", L.T("Geser kiri", "Scroll left"), () =>
+            {
+                if (_shortcutsScroll != null)
+                    _shortcutsScroll.ScrollToHorizontalOffset(Math.Max(0, _shortcutsScroll.HorizontalOffset - 220));
+            });
+            _shortcutsPrevBtn.Margin = new Thickness(0, 0, 4, 0);
+            _shortcutsPrevBtn.Visibility = Visibility.Collapsed;
+            DockPanel.SetDock(_shortcutsPrevBtn, Dock.Left);
+            dock.Children.Add(_shortcutsPrevBtn);
+
+            _shortcutsNextBtn = CreateShelfScrollButton("\uE76C", L.T("Geser kanan", "Scroll right"), () =>
+            {
+                if (_shortcutsScroll != null)
+                    _shortcutsScroll.ScrollToHorizontalOffset(Math.Min(_shortcutsScroll.ScrollableWidth, _shortcutsScroll.HorizontalOffset + 220));
+            });
+            _shortcutsNextBtn.Margin = new Thickness(4, 0, 0, 0);
+            _shortcutsNextBtn.Visibility = Visibility.Collapsed;
+            DockPanel.SetDock(_shortcutsNextBtn, Dock.Right);
+            dock.Children.Add(_shortcutsNextBtn);
 
             // Horizontal shortcut strip with wheel-to-horizontal scroll when many shortcuts exist
             _shortcutsStrip = new StackPanel
@@ -858,23 +950,62 @@ namespace AuraBar
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            var hScroll = new ScrollViewer
+            _shortcutsScroll = new ScrollViewer
             {
                 Content = _shortcutsStrip,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            hScroll.PreviewMouseWheel += (s, e) =>
+            _shortcutsScroll.PreviewMouseWheel += (s, e) =>
             {
                 e.Handled = true;
-                hScroll.ScrollToHorizontalOffset(hScroll.HorizontalOffset - e.Delta * 0.65);
+                _shortcutsScroll.ScrollToHorizontalOffset(_shortcutsScroll.HorizontalOffset - e.Delta * 0.65);
             };
-            dock.Children.Add(hScroll);
+            _shortcutsScroll.ScrollChanged += (s, e) => UpdateShortcutsScrollButtons();
+            dock.Children.Add(_shortcutsScroll);
 
-            var card = CreatePhoneBoxCard(dock, null, null, new Thickness(14, 7, 14, 7), 20);
+            var card = CreatePhoneBoxCard(dock, null, null, new Thickness(14, 6, 14, 6), 20);
             card.Height = ShortcutShelfHeight;
             return card;
+        }
+
+        private Border CreateShelfScrollButton(string glyph, string tip, Action onClick)
+        {
+            var g = UiHelpers.CreateGlyph(glyph, 11.5, _inkSecondary);
+            g.HorizontalAlignment = HorizontalAlignment.Center;
+            g.VerticalAlignment = VerticalAlignment.Center;
+            var btn = new Border
+            {
+                Width = 24,
+                Height = 44,
+                CornerRadius = new CornerRadius(10),
+                Background = _trackBg,
+                BorderBrush = _cardBorder,
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                ToolTip = tip,
+                Child = new Grid { Children = { g } }
+            };
+            btn.MouseEnter += (s, e) => { btn.BorderBrush = _cardHoverBorder; g.Foreground = _inkPrimary; };
+            btn.MouseLeave += (s, e) => { btn.BorderBrush = _cardBorder; g.Foreground = _inkSecondary; };
+            btn.MouseLeftButtonDown += (s, e) => e.Handled = true;
+            btn.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (onClick != null) onClick(); };
+            return btn;
+        }
+
+        private void UpdateShortcutsScrollButtons()
+        {
+            if (_shortcutsScroll == null || _shortcutsPrevBtn == null || _shortcutsNextBtn == null) return;
+            bool overflows = _shortcutsScroll.ScrollableWidth > 4.0;
+            _shortcutsPrevBtn.Visibility = overflows ? Visibility.Visible : Visibility.Collapsed;
+            _shortcutsNextBtn.Visibility = overflows ? Visibility.Visible : Visibility.Collapsed;
+            if (overflows)
+            {
+                _shortcutsPrevBtn.Opacity = _shortcutsScroll.HorizontalOffset > 2.0 ? 1.0 : 0.35;
+                _shortcutsNextBtn.Opacity = _shortcutsScroll.HorizontalOffset < (_shortcutsScroll.ScrollableWidth - 2.0) ? 1.0 : 0.35;
+            }
         }
 
         public void RefreshShortcutsExternal()
@@ -891,7 +1022,7 @@ namespace AuraBar
             _shortcutsSig = sig;
 
             if (_shortcutsCountTb != null)
-                _shortcutsCountTb.Text = entries.Count + " item";
+                _shortcutsCountTb.Text = entries.Count + (L.IsEn ? (entries.Count == 1 ? " item" : " items") : " item");
 
             _shortcutsStrip.Children.Clear();
 
@@ -899,19 +1030,23 @@ namespace AuraBar
             {
                 _shortcutsStrip.Children.Add(new TextBlock
                 {
-                    Text = "Belum ada shortcut di Desktop — klik ikon folder di kiri untuk menambahkan.",
+                    Text = L.T("Belum ada pintasan di Desktop — klik ikon folder di kiri untuk menambah.", "No Desktop shortcuts yet — click the folder icon on the left to add."),
                     FontSize = 12,
                     Foreground = _inkMuted,
                     VerticalAlignment = VerticalAlignment.Center
                 });
+                UpdateShortcutsScrollButtons();
                 return;
             }
 
-            // Compute even tile width so 8 items spread harmoniously across the shelf, or scroll cleanly if >9!
-            double availStripW = Math.Max(700, Width - 165);
-            double tileW = entries.Count <= 9
-                ? Math.Max(96, Math.Min(134, Math.Floor(availStripW / Math.Max(1, entries.Count)) - 8))
-                : 112;
+            // Fit up to 10 items evenly with zero cutoff; enable smooth horizontal scroll + chevrons when denser!
+            double availStripW = Math.Max(420, Width - 156);
+            double naturalPerItem = Math.Floor(availStripW / Math.Max(1, entries.Count)) - 6;
+            double tileW = (entries.Count <= 11 && naturalPerItem >= 82)
+                ? Math.Min(126, naturalPerItem)
+                : 98;
+            double tileH = Math.Max(66, ShortcutShelfHeight - 14);
+            double iconPx = tileH < 72 ? 26 : 30;
 
             foreach (var entry in entries)
             {
@@ -927,8 +1062,8 @@ namespace AuraBar
                     var img = new Image
                     {
                         Source = item.Icon,
-                        Width = 30,
-                        Height = 30,
+                        Width = iconPx,
+                        Height = iconPx,
                         Stretch = Stretch.Uniform,
                         HorizontalAlignment = HorizontalAlignment.Center
                     };
@@ -938,7 +1073,7 @@ namespace AuraBar
                 else
                 {
                     string fallbackGlyph = item.IsRecycleBin ? "\uE74D" : (item.IsDirectory ? "\uE8B7" : "\uE737");
-                    var g = UiHelpers.CreateGlyph(fallbackGlyph, 22, _inkAccent);
+                    var g = UiHelpers.CreateGlyph(fallbackGlyph, 21, _inkAccent);
                     g.HorizontalAlignment = HorizontalAlignment.Center;
                     sp.Children.Add(g);
                 }
@@ -948,16 +1083,17 @@ namespace AuraBar
                 {
                     Text = shortName,
                     FontFamily = UiHelpers.UiFont,
-                    FontSize = 10.2,
+                    FontSize = 9.8,
                     FontWeight = FontWeights.Medium,
                     Foreground = _inkSecondary,
                     TextAlignment = TextAlignment.Center,
                     TextWrapping = TextWrapping.Wrap,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    MaxWidth = tileW - 8,
-                    MaxHeight = 28,
-                    LineHeight = 13.5,
-                    Margin = new Thickness(2, 5, 2, 0)
+                    MaxWidth = tileW - 4,
+                    MaxHeight = 26,
+                    LineHeight = 12.0,
+                    LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                    Margin = new Thickness(1, 4, 1, 0)
                 };
                 sp.Children.Add(lbl);
 
@@ -965,13 +1101,13 @@ namespace AuraBar
                 if (item.IsRecycleBin)
                 {
                     string rbInfo = item.RecycleBinItems > 0
-                        ? string.Format("{0} item · {1}", item.RecycleBinItems, FormatBytesShort(item.RecycleBinBytes))
-                        : "Kosong";
-                    tileTip = "Recycle Bin (" + rbInfo + ")\nKlik: Buka · Klik Kanan: Buka / Kosongkan";
+                        ? string.Format("{0} {1} · {2}", item.RecycleBinItems, L.IsEn ? (item.RecycleBinItems == 1 ? "item" : "items") : "item", FormatBytesShort(item.RecycleBinBytes))
+                        : L.T("Kosong", "Empty");
+                    tileTip = "Recycle Bin (" + rbInfo + ")\n" + L.T("Klik: buka · Klik kanan: opsi", "Click: open · Right-click: options");
                 }
                 else
                 {
-                    tileTip = item.Name + "\nKlik: Buka · Klik Kanan: Buka Lokasi di Explorer";
+                    tileTip = item.Name + "\n" + L.T("Klik: buka · Klik kanan: opsi", "Click: open · Right-click: options");
                 }
 
                 var scale = new ScaleTransform(1.0, 1.0);
@@ -980,11 +1116,11 @@ namespace AuraBar
                     Background = Brushes.Transparent,
                     BorderBrush = Brushes.Transparent,
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(14),
-                    Padding = new Thickness(4, 6, 4, 4),
+                    CornerRadius = new CornerRadius(13),
+                    Padding = new Thickness(3, 5, 3, 4),
                     Margin = new Thickness(3, 0, 3, 0),
                     Width = tileW,
-                    Height = 76,
+                    Height = tileH,
                     Cursor = Cursors.Hand,
                     RenderTransformOrigin = new Point(0.5, 0.5),
                     RenderTransform = scale,
@@ -1033,21 +1169,21 @@ namespace AuraBar
                         menuItems.Add(new GlassMenuItem
                         {
                             Glyph = "\uE8E5",
-                            Label = "Buka Recycle Bin",
+                            Label = L.T("Buka Recycle Bin", "Open Recycle Bin"),
                             OnClick = () => { try { Process.Start(new ProcessStartInfo("explorer.exe", "shell:RecycleBinFolder") { UseShellExecute = true }); } catch { } }
                         });
                         menuItems.Add(new GlassMenuItem
                         {
                             Glyph = "\uE74D",
                             Label = scItem.RecycleBinItems > 0
-                                ? ("Kosongkan Recycle Bin (" + scItem.RecycleBinItems + " item)")
-                                : "Kosongkan Recycle Bin (Kosong)",
+                                ? L.T("Kosongkan Recycle Bin (" + scItem.RecycleBinItems + " item)", "Empty Recycle Bin (" + scItem.RecycleBinItems + " items)")
+                                : L.T("Kosongkan Recycle Bin (Kosong)", "Empty Recycle Bin (Empty)"),
                             IsDanger = scItem.RecycleBinItems > 0,
                             OnClick = () =>
                             {
                                 if (scItem.RecycleBinItems <= 0)
                                 {
-                                    if (_onPinnedChanged != null) _onPinnedChanged("Recycle Bin sudah kosong");
+                                    if (_onPinnedChanged != null) _onPinnedChanged(L.T("Recycle Bin sudah kosong", "Recycle Bin is already empty"));
                                     return;
                                 }
                                 System.Threading.Tasks.Task.Run(() =>
@@ -1057,19 +1193,13 @@ namespace AuraBar
                                 });
                             }
                         });
-                        menuItems.Add(new GlassMenuItem
-                        {
-                            Glyph = "\uE74D",
-                            Label = "Bersihkan Sampah (%TEMP%, Prefetch...)",
-                            OnClick = () => OpenJunkCleanerAtElement(tile)
-                        });
                     }
                     else
                     {
                         menuItems.Add(new GlassMenuItem
                         {
                             Glyph = "\uE8E5",
-                            Label = "Buka",
+                            Label = L.T("Buka", "Open"),
                             OnClick = () => { try { Process.Start(new ProcessStartInfo(scItem.FullPath) { UseShellExecute = true }); } catch { } }
                         });
                         if (!scItem.IsDirectory)
@@ -1077,13 +1207,13 @@ namespace AuraBar
                             menuItems.Add(new GlassMenuItem
                             {
                                 Glyph = "\uE7EF",
-                                Label = "Jalankan sebagai Admin",
+                                Label = L.T("Jalankan sebagai Admin", "Run as Administrator"),
                                 OnClick = () => { try { Process.Start(new ProcessStartInfo(scItem.FullPath) { UseShellExecute = true, Verb = "runas" }); } catch { } }
                             });
                             menuItems.Add(new GlassMenuItem
                             {
                                 Glyph = "\uE718",
-                                Label = "Pin ke Dock Bar",
+                                Label = L.T("Sematkan ke Dock", "Pin to Dock"),
                                 OnClick = () =>
                                 {
                                     string resolved = NativeMethods.ResolveShortcutTarget(scItem.FullPath);
@@ -1094,14 +1224,14 @@ namespace AuraBar
                                         _cfg.PinnedApps.Add(new PinnedAppItem { Name = niceName, Path = resolved, Args = "" });
                                         ConfigManager.Save(_cfg);
                                     }
-                                    if (_onPinnedChanged != null) _onPinnedChanged("📌 Di-pin ke Dock: " + niceName);
+                                    if (_onPinnedChanged != null) _onPinnedChanged(L.T("Disematkan ke Dock: ", "Pinned to Dock: ") + niceName);
                                 }
                             });
                         }
                         menuItems.Add(new GlassMenuItem
                         {
                             Glyph = "\uE8B7",
-                            Label = "Buka Lokasi di Explorer",
+                            Label = L.T("Buka Lokasi File", "Open File Location"),
                             OnClick = () => { try { Process.Start("explorer.exe", "/select,\"" + scItem.FullPath + "\""); } catch { } }
                         });
                     }
@@ -1114,6 +1244,7 @@ namespace AuraBar
 
                 _shortcutsStrip.Children.Add(tile);
             }
+            Dispatcher.BeginInvoke(new Action(UpdateShortcutsScrollButtons), DispatcherPriority.Loaded);
         }
 
         private static string FormatBytesShort(long bytes)
@@ -1148,10 +1279,19 @@ namespace AuraBar
 
             var rail = new Grid { Height = MainStageHeight };
             int count = Math.Min(6, _cfg.DesktopShortcuts.Count);
+            double maxTileH = count < 5 ? 74.0 : double.PositiveInfinity;
+            if (count < 5)
+            {
+                rail.VerticalAlignment = VerticalAlignment.Center;
+                rail.Height = Double.NaN;
+            }
             for (int i = 0; i < count; i++)
             {
                 if (i > 0) rail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(10) });
-                rail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                rail.RowDefinitions.Add(new RowDefinition
+                {
+                    Height = count < 5 ? new GridLength(maxTileH) : new GridLength(1, GridUnitType.Star)
+                });
             }
 
             for (int i = 0; i < count; i++)
@@ -1218,9 +1358,10 @@ namespace AuraBar
             }
             contentStack.Children.Add(visualIcon);
 
+            string displayLabel = L.DeckDefaultLabel(item.Label, item.Target);
             var lbl = new TextBlock
             {
-                Text = item.Label ?? "App",
+                Text = displayLabel,
                 FontFamily = UiHelpers.UiFont,
                 FontSize = 10.5,
                 FontWeight = FontWeights.SemiBold,
@@ -1244,7 +1385,7 @@ namespace AuraBar
                 Cursor = Cursors.Hand,
                 RenderTransformOrigin = new Point(0.5, 0.5),
                 RenderTransform = scale,
-                ToolTip = item.Label + "\nKlik kiri: Buka · Klik kanan: Menu Kustomisasi · Shift+Klik kanan: Reset",
+                ToolTip = displayLabel + "\n" + L.T("Klik kiri: buka · Klik kanan: atur tombol · Shift+Kanan: reset", "Left-click: open · Right-click: customize · Shift+Right: reset"),
                 Child = inner
             };
             _hudSurfaceCards.Add(tile);
@@ -1440,9 +1581,18 @@ namespace AuraBar
             if (_peekingWallpaper) SetWallpaperPeek(false);
             if (pageIndex < 0 || pageIndex > 2 || pageIndex == _activePage) return;
             int dir = (pageIndex > _activePage) ? 1 : -1;
+            bool stageHeightChanges = !HasAnyHomeStatCard && (_activePage == 0 || pageIndex == 0);
             _activePage = pageIndex;
-            RenderActivePage();
-            RenderPageDots();
+            if (stageHeightChanges)
+            {
+                BuildShell();
+                PlaceInitial();
+            }
+            else
+            {
+                RenderActivePage();
+                RenderPageDots();
+            }
             Tick(true);
             if (_activePage == 0) RefreshMediaAsync();
 
@@ -1458,11 +1608,24 @@ namespace AuraBar
             }
         }
 
+        private int GetTodayPendingAgendaCount()
+        {
+            string key = DateTime.Today.ToString("yyyy-MM-dd");
+            var todoList = _cfg != null ? (_cfg.Todos ?? new List<TodoItem>()) : new List<TodoItem>();
+            return todoList.Count(t => t != null && !t.Done && (string.IsNullOrEmpty(t.DateKey) || t.DateKey == key));
+        }
+
         private void RenderPageDots()
         {
             if (_dotsPanel == null) return;
             _dotsPanel.Children.Clear();
-            string[] names = { "Home", "Planner", "System" };
+            int pendingAgenda = GetTodayPendingAgendaCount();
+            _lastPendingAgendaCount = pendingAgenda;
+            string[] names = {
+                L.T("Beranda", "Home"),
+                pendingAgenda > 0 ? (L.T("Agenda", "Planner") + " · " + pendingAgenda) : L.T("Agenda", "Planner"),
+                L.T("Sistem", "System")
+            };
             for (int i = 0; i < 3; i++)
             {
                 if (i == 1 && !_cfg.ShowHudAgenda && !_cfg.ShowHudMedia) continue;
@@ -1472,9 +1635,9 @@ namespace AuraBar
                 var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 row.Children.Add(new Border
                 {
-                    Width = active ? 20 : 6.5,
-                    Height = 5.5,
-                    CornerRadius = new CornerRadius(2.75),
+                    Width = active ? 18 : 6,
+                    Height = 5,
+                    CornerRadius = new CornerRadius(2.5),
                     Background = active ? _inkPrimary : _inkDim,
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 5, 0)
@@ -1482,7 +1645,7 @@ namespace AuraBar
                 row.Children.Add(new TextBlock
                 {
                     Text = names[i],
-                    FontSize = 10,
+                    FontSize = 10.5,
                     FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
                     Foreground = active ? _inkPrimary : _inkMuted,
                     VerticalAlignment = VerticalAlignment.Center
@@ -1491,9 +1654,9 @@ namespace AuraBar
                 var pill = new Border
                 {
                     Background = active ? _trackBg : Brushes.Transparent,
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(8, 2.5, 9, 2.5),
-                    Margin = new Thickness(3, 0, 3, 0),
+                    CornerRadius = new CornerRadius(11),
+                    Padding = new Thickness(9, 3, 10, 3),
+                    Margin = new Thickness(2, 0, 2, 0),
                     Cursor = Cursors.Hand,
                     Child = row
                 };
@@ -1504,11 +1667,11 @@ namespace AuraBar
                 _dotsPanel.Children.Add(pill);
             }
 
-            // Subtle 1-Click Wallpaper Peek Eye Toggle right beside page dots (zero layout shift!)
+            // Subtle 1-Click Wallpaper Peek Eye Toggle right beside page pills
             _dotsPanel.Children.Add(new Border
             {
                 Width = 1,
-                Height = 11,
+                Height = 12,
                 Background = _cardBorder,
                 Margin = new Thickness(5, 0, 5, 0),
                 VerticalAlignment = VerticalAlignment.Center
@@ -1519,8 +1682,8 @@ namespace AuraBar
             peekRow.Children.Add(peekGlyph);
             var peekLbl = new TextBlock
             {
-                Text = _peekingWallpaper ? "Tampilkan HUD" : "Intip",
-                FontSize = 10,
+                Text = _peekingWallpaper ? L.T("Tampilkan", "Show") : L.T("Intip", "Peek"),
+                FontSize = 10.5,
                 FontWeight = _peekingWallpaper ? FontWeights.SemiBold : FontWeights.Normal,
                 Foreground = _peekingWallpaper ? _inkAccent : _inkMuted,
                 Margin = new Thickness(4.5, 0, 0, 0),
@@ -1532,11 +1695,11 @@ namespace AuraBar
                 Background = _peekingWallpaper ? _accentSoft : Brushes.Transparent,
                 BorderBrush = _peekingWallpaper ? _inkAccent : Brushes.Transparent,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8, 2.5, 8, 2.5),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(8, 3, 9, 3),
                 Margin = new Thickness(2, 0, 2, 0),
                 Cursor = Cursors.Hand,
-                ToolTip = _peekingWallpaper ? "Klik untuk menampilkan kembali kartu HUD" : "Intip Gambar Wallpaper Penuh (samarkan kartu sementara)",
+                ToolTip = _peekingWallpaper ? L.T("Tampilkan kembali kartu HUD", "Show HUD cards again") : L.T("Samarkan kartu sementara untuk melihat wallpaper", "Fade cards temporarily to view wallpaper"),
                 Child = peekRow
             };
             peekPill.MouseEnter += (s, e) => { if (!_peekingWallpaper) { peekPill.Background = _trackBg; peekGlyph.Foreground = _inkPrimary; peekLbl.Foreground = _inkPrimary; } };
@@ -1546,15 +1709,15 @@ namespace AuraBar
             _peekPill = peekPill;
             _dotsPanel.Children.Add(peekPill);
 
-            // Smart Desktop 1-Click Preset & Widget Customizer Pill
+            // Flexible 1-Click HUD Customizer Pill (Presets + Individual Modules + Scale + Clarity + Language!)
             var layoutRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var layoutGlyph = UiHelpers.CreateGlyph("\uE8A9", 11.0, _inkMuted);
             layoutGlyph.VerticalAlignment = VerticalAlignment.Center;
             layoutRow.Children.Add(layoutGlyph);
             var layoutLbl = new TextBlock
             {
-                Text = "Atur HUD",
-                FontSize = 10,
+                Text = L.T("Atur", "Customize"),
+                FontSize = 10.5,
                 Foreground = _inkMuted,
                 Margin = new Thickness(4.5, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
@@ -1563,11 +1726,11 @@ namespace AuraBar
             var layoutPill = new Border
             {
                 Background = Brushes.Transparent,
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8, 2.5, 8, 2.5),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(8, 3, 9, 3),
                 Margin = new Thickness(2, 0, 2, 0),
                 Cursor = Cursors.Hand,
-                ToolTip = "Kustomisasi tata letak Smart Desktop (Lengkap / Minimal / Kerja / Monitor)",
+                ToolTip = L.T("Atur tata letak, ukuran, modul, dan bahasa HUD", "Customize HUD layout, size, cards, and language"),
                 Child = layoutRow
             };
             layoutPill.MouseEnter += (s, e) => { layoutPill.Background = _trackBg; layoutGlyph.Foreground = _inkPrimary; layoutLbl.Foreground = _inkPrimary; };
@@ -1576,6 +1739,7 @@ namespace AuraBar
             layoutPill.MouseLeftButtonUp += (s, e) =>
             {
                 e.Handled = true;
+                string curPreset = ConfigManager.NormalizeHudLayoutPreset(_cfg.HudLayoutPreset);
                 Action<string, int> pickPreset = (presetId, targetPage) =>
                 {
                     ApplyHudPresetToConfig(_cfg, presetId);
@@ -1583,31 +1747,110 @@ namespace AuraBar
                     _activePage = targetPage;
                     ApplyTheme(_theme);
                 };
+                Action<int> setClarity = pct =>
+                {
+                    _cfg.HudOpacityPercent = pct;
+                    ConfigManager.Save(_cfg);
+                    UpdateTintOnly(_theme);
+                };
+                Action<int> setHudScale = pct =>
+                {
+                    _cfg.HudScalePercent = pct;
+                    ConfigManager.Save(_cfg);
+                    ApplyTheme(_theme);
+                };
+                int curScale = _cfg.HudScalePercent <= 92 ? 85 : (_cfg.HudScalePercent >= 106 ? 112 : 100);
+                string nextScaleLbl = curScale == 85
+                    ? L.T("Ukuran HUD: Sedang (100%)", "HUD Size: Medium (100%)")
+                    : (curScale == 100 ? L.T("Ukuran HUD: Besar (112%)", "HUD Size: Large (112%)") : L.T("Ukuran HUD: Kecil (85%)", "HUD Size: Small (85%)"));
+                int nextScaleVal = curScale == 85 ? 100 : (curScale == 100 ? 112 : 85);
+
+                Action<Action> toggleStatCard = mut =>
+                {
+                    mut();
+                    bool anyOn = _cfg.ShowHudCpuCard || _cfg.ShowHudRamCard || _cfg.ShowHudNetCard || _cfg.ShowHudStorageCard;
+                    if (anyOn && !_cfg.ShowHudStats) _cfg.ShowHudStats = true;
+                    ConfigManager.Save(_cfg);
+                    ApplyTheme(_theme);
+                };
+
                 var items = new List<GlassMenuItem>
                 {
-                    new GlassMenuItem { Glyph = "\uE80F", Label = "Mode Lengkap (Standard)", OnClick = () => pickPreset("Standard", 0) },
-                    new GlassMenuItem { Glyph = "\uE740", Label = "Mode Minimalis (Wallpaper Lega)", OnClick = () => pickPreset("Minimal", 0) },
-                    new GlassMenuItem { Glyph = "\uE73A", Label = "Mode Fokus Kerja (Planner)", OnClick = () => pickPreset("Work", 1) },
-                    new GlassMenuItem { Glyph = "\uE9D9", Label = "Mode Monitor Performa", OnClick = () => pickPreset("System", 2) },
+                    new GlassMenuItem { Glyph = "\uE80F", Label = (curPreset == "Standard" ? "✓ " : "") + L.T("Tata Letak Lengkap", "Full Layout"), OnClick = () => pickPreset("Standard", 0) },
+                    new GlassMenuItem { Glyph = "\uE740", Label = (curPreset == "Minimal" ? "✓ " : "") + L.T("Tata Letak Minimalis", "Minimal Layout"), OnClick = () => pickPreset("Minimal", 0) },
+                    new GlassMenuItem { Glyph = "\uE73A", Label = (curPreset == "Work" ? "✓ " : "") + L.T("Tata Letak Kerja", "Work Layout"), OnClick = () => pickPreset("Work", 1) },
+                    new GlassMenuItem { Glyph = "\uE9D9", Label = (curPreset == "System" ? "✓ " : "") + L.T("Tata Letak Monitor", "Monitor Layout"), OnClick = () => pickPreset("System", 2) },
+                    new GlassMenuItem { Glyph = "\uE744", Label = nextScaleLbl, OnClick = () => setHudScale(nextScaleVal) },
                     new GlassMenuItem
                     {
-                        Glyph = "\uE71D",
-                        Label = _cfg.ShowHudDeckRail ? "Sembunyikan Control Deck" : "Tampilkan Control Deck",
-                        OnClick = () => { _cfg.ShowHudDeckRail = !_cfg.ShowHudDeckRail; ConfigManager.Save(_cfg); ApplyTheme(_theme); }
+                        Glyph = "\uE706",
+                        Label = _cfg.HudOpacityPercent <= 35
+                            ? L.T("Kartu: Seimbang (56%)", "Cards: Balanced (56%)")
+                            : (_cfg.HudOpacityPercent <= 74 ? L.T("Kartu: Solid (88%)", "Cards: Solid (88%)") : L.T("Kartu: Bening (24%)", "Cards: Clear (24%)")),
+                        OnClick = () => setClarity(_cfg.HudOpacityPercent <= 35 ? 56 : (_cfg.HudOpacityPercent <= 74 ? 88 : 24))
+                    },
+                    new GlassMenuItem
+                    {
+                        Glyph = "\uE775",
+                        Label = L.IsEn ? "Language: Indonesia" : "Bahasa: English",
+                        OnClick = () =>
+                        {
+                            _cfg.Language = L.IsEn ? "id" : "en";
+                            L.SetLanguage(_cfg.Language);
+                            ConfigManager.Save(_cfg);
+                            if (_onLanguageToggled != null) _onLanguageToggled();
+                            else ApplyTheme(_theme);
+                        }
+                    },
+                    new GlassMenuItem
+                    {
+                        Glyph = "\uE8D6",
+                        Label = (_cfg.ShowHudMedia ? "✓ " : "") + L.T("Kartu Media & Fokus", "Media & Focus Card"),
+                        OnClick = () => { _cfg.ShowHudMedia = !_cfg.ShowHudMedia; ConfigManager.Save(_cfg); ApplyTheme(_theme); }
+                    },
+                    new GlassMenuItem
+                    {
+                        Glyph = "\uE9D9",
+                        Label = ((_cfg.ShowHudStats && _cfg.ShowHudCpuCard) ? "✓ " : "") + L.T("Kartu CPU", "CPU Card"),
+                        OnClick = () => toggleStatCard(() => { _cfg.ShowHudCpuCard = !_cfg.ShowHudCpuCard; })
+                    },
+                    new GlassMenuItem
+                    {
+                        Glyph = "\uE9D9",
+                        Label = ((_cfg.ShowHudStats && _cfg.ShowHudRamCard) ? "✓ " : "") + L.T("Kartu RAM", "RAM Card"),
+                        OnClick = () => toggleStatCard(() => { _cfg.ShowHudRamCard = !_cfg.ShowHudRamCard; })
+                    },
+                    new GlassMenuItem
+                    {
+                        Glyph = "\uE701",
+                        Label = ((_cfg.ShowHudStats && _cfg.ShowHudNetCard) ? "✓ " : "") + L.T("Kartu Jaringan", "Network Card"),
+                        OnClick = () => toggleStatCard(() => { _cfg.ShowHudNetCard = !_cfg.ShowHudNetCard; })
+                    },
+                    new GlassMenuItem
+                    {
+                        Glyph = "\uEDA2",
+                        Label = ((_cfg.ShowHudStats && _cfg.ShowHudStorageCard) ? "✓ " : "") + L.T("Kartu Penyimpanan", "Storage Card"),
+                        OnClick = () => toggleStatCard(() => { _cfg.ShowHudStorageCard = !_cfg.ShowHudStorageCard; })
                     },
                     new GlassMenuItem
                     {
                         Glyph = "\uE8FD",
-                        Label = _cfg.ShowHudShortcutsShelf ? "Sembunyikan Rak Shortcuts" : "Tampilkan Rak Shortcuts",
+                        Label = (_cfg.ShowHudShortcutsShelf ? "✓ " : "") + L.T("Rak Pintasan", "Shortcuts Shelf"),
                         OnClick = () => { _cfg.ShowHudShortcutsShelf = !_cfg.ShowHudShortcutsShelf; ConfigManager.Save(_cfg); ApplyTheme(_theme); }
+                    },
+                    new GlassMenuItem
+                    {
+                        Glyph = "\uE71D",
+                        Label = (_cfg.ShowHudDeckRail ? "✓ " : "") + L.T("Panel Aksi Kanan", "Quick Action Rail"),
+                        OnClick = () => { _cfg.ShowHudDeckRail = !_cfg.ShowHudDeckRail; ConfigManager.Save(_cfg); ApplyTheme(_theme); }
                     }
                 };
-                var menu = new DarkGlassMenuFlyout(_theme, "Smart Desktop (" + ConfigManager.NormalizeHudLayoutPreset(_cfg.HudLayoutPreset) + ")", items);
+                var menu = new DarkGlassMenuFlyout(_theme, L.T("Atur HUD Desktop", "Customize Desktop HUD"), items);
                 double dpi = GetDpiScale();
                 if (dpi <= 0) dpi = 1.0;
                 var pt = layoutPill.PointToScreen(new Point(0, 0));
-                double estH = Math.Min(380, 52 + items.Count * 36);
-                OpenHudFlyout(menu, (pt.X / dpi) - 30, (pt.Y / dpi) - estH - 8);
+                double estH = Math.Min(420, 52 + items.Count * 32);
+                OpenHudFlyout(menu, (pt.X / dpi) - 36, (pt.Y / dpi) - estH - 8);
             };
             _dotsPanel.Children.Add(layoutPill);
         }
@@ -1615,8 +1858,8 @@ namespace AuraBar
         private void RenderActivePage()
         {
             if (_pageHost == null) return;
-            // Remove page cards from live tint tracker while preserving persistent deck & shortcut cards
-            _hudSurfaceCards.RemoveAll(c => c == null || (c != _shortcutsCard && (_deckRailGrid == null || !_deckRailGrid.Children.Contains(c))));
+            // Remove page cards from live tint tracker while preserving persistent deck, nav capsule & shortcut cards
+            _hudSurfaceCards.RemoveAll(c => c == null || (c != _shortcutsCard && c != _dotsCapsule && (_deckRailGrid == null || !_deckRailGrid.Children.Contains(c))));
             _pageHost.Children.Clear();
             if (_activePage == 0) _pageHost.Children.Add(BuildHomePage());
             else if (_activePage == 1) _pageHost.Children.Add(BuildPlannerPage());
@@ -1631,19 +1874,26 @@ namespace AuraBar
             _lastCompactDiskSig = "";
             _lastWeatherIconSig = "";
             _lastHourStr = ""; _lastMinStr = ""; _lastDateStr = ""; _lastStatusStripStr = "";
-            double hScale = Math.Max(0.72, Math.Min(1.06, MainStageHeight / 405.0));
-            double sparkRowH = Math.Round(148 * hScale);
-            double clockPx = Math.Round(102 * hScale);
-            double colonPx = Math.Round(90 * hScale);
-            double secPx = Math.Round(23 * hScale);
-            double datePx = Math.Round(22 * hScale);
-            double coverPx = Math.Round(82 * hScale);
+            double stageH = MainStageHeight;
+            bool showStatStrip = HasAnyHomeStatCard;
+            double sparkRowH = showStatStrip ? Math.Round(Math.Max(124.0, Math.Min(144.0, stageH * 0.325))) : 0.0;
+            double rowGap = showStatStrip ? Math.Round(Math.Max(12.0, Math.Min(16.0, stageH * 0.036))) : 0.0;
+            double heroAvailH = Math.Max(175.0, stageH - sparkRowH - rowGap);
+            double heroScale = Math.Max(0.70, Math.Min(1.06, heroAvailH / 264.0));
 
-            var g = new Grid { Height = MainStageHeight };
+            double clockPx = Math.Round(86 * heroScale);
+            double colonPx = Math.Round(76 * heroScale);
+            double secPx = Math.Round(21 * heroScale);
+            double datePx = Math.Round(20 * heroScale);
+            double coverPx = Math.Round(74 * heroScale);
+            double playBtnPx = Math.Round(48 * heroScale);
+            bool centerHero = !_cfg.ShowHudMedia;
+
+            var g = new Grid { Height = stageH };
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            if (_cfg.ShowHudStats)
+            if (showStatStrip)
             {
-                g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Math.Round(16 * hScale)) });
+                g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(rowGap) });
                 g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(sparkRowH) });
             }
 
@@ -1652,36 +1902,43 @@ namespace AuraBar
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
             if (_cfg.ShowHudMedia)
             {
-                topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+                topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
                 topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.12, GridUnitType.Star) });
             }
 
-            // --- LEFT HERO: Enlarged Open Frameless Clock + Status + Weather ---
-            var leftHero = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), Effect = _heroTextShadow };
+            // --- LEFT HERO: Open Frameless Clock + Status + Weather (Guaranteed Zero-Clip Layout) ---
+            var leftHero = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = centerHero ? HorizontalAlignment.Center : HorizontalAlignment.Stretch,
+                Margin = new Thickness(centerHero ? 0 : 8, 6, 4, 6),
+                Effect = _heroTextShadow
+            };
 
             var statusRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(3, 0, 0, 10),
+                HorizontalAlignment = centerHero ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+                Margin = new Thickness(centerHero ? 0 : 3, 0, 0, Math.Round(8 * heroScale)),
                 Cursor = Cursors.Hand,
-                ToolTip = "Klik untuk melihat Jadwal Sholat 5 Waktu (Kemenag RI)"
+                ToolTip = L.T("Klik untuk melihat Jadwal Sholat 5 Waktu", "Click to view daily Prayer Times")
             };
             statusRow.Children.Add(new Ellipse
             {
-                Width = 8,
-                Height = 8,
-                Fill = new SolidColorBrush(ColEmerald),
+                Width = 7.5,
+                Height = 7.5,
+                Fill = BrEmerald,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 8, 0)
+                Margin = new Thickness(0, 0, 7, 0)
             });
             _statusStripTb = new TextBlock
             {
-                Text = Environment.MachineName + "  ·  100%  ·  0j 00m",
+                Text = "100%  ·  Aktif 0j 00m",
                 FontFamily = UiHelpers.UiFont,
-                FontSize = 13,
+                FontSize = Math.Round(12.5 * Math.Max(0.88, heroScale), 1),
                 FontWeight = FontWeights.Medium,
-                Foreground = _inkMuted,
+                Foreground = _inkSecondary,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             statusRow.Children.Add(_statusStripTb);
@@ -1693,23 +1950,27 @@ namespace AuraBar
                 e.Handled = true;
                 var pf = new PrayerTimesFlyout(_theme, _mon, _cfg, () => { _paintedLoadedPrayer = false; Tick(true); });
                 var pt = statusRow.PointToScreen(new Point(0, statusRow.ActualHeight + 6));
-                double dpi = 1.0;
-                var src = PresentationSource.FromVisual(this);
-                if (src != null && src.CompositionTarget != null) dpi = src.CompositionTarget.TransformToDevice.M11;
+                double dpi = GetDpiScale();
                 OpenHudFlyout(pf, (pt.X / dpi) - 12, pt.Y / dpi);
             };
             leftHero.Children.Add(statusRow);
 
-            // Giant 108px PhoneBox Clock
-            var clockRow = new StackPanel { Orientation = Orientation.Horizontal, Cursor = Cursors.Hand, ToolTip = "Klik untuk Kalender & Agenda" };
+            // Crisp Proportional Clock (BlockLineHeight eliminates WPF top/bottom overhang clipping!)
+            var clockRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = centerHero ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+                Cursor = Cursors.Hand,
+                ToolTip = L.T("Klik untuk membuka Kalender & Agenda", "Click to open Calendar & Agenda")
+            };
             clockRow.MouseLeftButtonDown += (s, e) => e.Handled = true;
             clockRow.MouseLeftButtonUp += (s, e) => { if (_onOpenCalendar != null) { e.Handled = true; _onOpenCalendar(); } };
 
             var clockFont = new FontFamily("Segoe UI Variable Display, Segoe UI Light, Segoe UI");
-            _hourTb = new TextBlock { Text = "08", FontFamily = clockFont, FontSize = clockPx, FontWeight = FontWeights.Light, Foreground = _inkPrimary, LineHeight = clockPx };
-            _colonTb = new TextBlock { Text = ":", FontFamily = clockFont, FontSize = colonPx, FontWeight = FontWeights.Light, Foreground = _inkDim, Margin = new Thickness(4, -5, 4, 0), VerticalAlignment = VerticalAlignment.Center };
-            _minTb = new TextBlock { Text = "26", FontFamily = clockFont, FontSize = clockPx, FontWeight = FontWeights.Light, Foreground = _inkPrimary, LineHeight = clockPx };
-            _secTb = new TextBlock { Text = "00", FontFamily = UiHelpers.UiFont, FontSize = secPx, FontWeight = FontWeights.Normal, Foreground = _inkMuted, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, Math.Round(16 * hScale), 0, 0) };
+            _hourTb = new TextBlock { Text = "08", FontFamily = clockFont, FontSize = clockPx, FontWeight = FontWeights.Light, Foreground = _inkPrimary, LineHeight = clockPx, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+            _colonTb = new TextBlock { Text = ":", FontFamily = clockFont, FontSize = colonPx, FontWeight = FontWeights.Light, Foreground = _inkDim, Margin = new Thickness(3, -4, 3, 0), VerticalAlignment = VerticalAlignment.Center, LineHeight = colonPx, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+            _minTb = new TextBlock { Text = "26", FontFamily = clockFont, FontSize = clockPx, FontWeight = FontWeights.Light, Foreground = _inkPrimary, LineHeight = clockPx, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+            _secTb = new TextBlock { Text = "00", FontFamily = UiHelpers.UiFont, FontSize = secPx, FontWeight = FontWeights.Normal, Foreground = _inkMuted, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10, Math.Round(10 * heroScale), 0, 0) };
             clockRow.Children.Add(_hourTb);
             clockRow.Children.Add(_colonTb);
             clockRow.Children.Add(_minTb);
@@ -1718,43 +1979,52 @@ namespace AuraBar
 
             _dateTb = new TextBlock
             {
-                Text = "Minggu, 13 Desember",
+                Text = "Sabtu, 26 Desember",
                 FontFamily = UiHelpers.UiFont,
                 FontSize = datePx,
                 FontWeight = FontWeights.Normal,
                 Foreground = _inkSecondary,
-                Margin = new Thickness(4, Math.Round(6 * hScale), 0, Math.Round(16 * hScale))
+                HorizontalAlignment = centerHero ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+                Margin = new Thickness(centerHero ? 0 : 3, Math.Round(6 * heroScale), 0, Math.Round(12 * heroScale))
             };
             leftHero.Children.Add(_dateTb);
 
-            var wRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0), Cursor = Cursors.Hand, ToolTip = "Klik untuk Prakiraan 3 Hari & Ganti Kota" };
+            var wRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = centerHero ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+                Margin = new Thickness(centerHero ? 0 : 3, 0, 0, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = L.T("Klik untuk prakiraan 3 hari & ganti kota", "Click for 3-day forecast & change city")
+            };
             _weatherIconPath = new System.Windows.Shapes.Path
             {
                 Data = WeatherVector(_mon.Weather),
                 Stroke = new SolidColorBrush(ColAmber),
-                StrokeThickness = 2.2,
+                StrokeThickness = 2.1,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 StrokeLineJoin = PenLineJoin.Round,
-                Width = 34,
-                Height = 34,
+                Width = Math.Round(30 * heroScale),
+                Height = Math.Round(30 * heroScale),
                 Stretch = Stretch.Uniform,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 14, 0)
+                Margin = new Thickness(0, 0, 12, 0)
             };
             _weatherTempTb = new TextBlock
             {
                 Text = "27°",
                 FontFamily = clockFont,
-                FontSize = 34,
+                FontSize = Math.Round(30 * heroScale),
                 FontWeight = FontWeights.Normal,
                 Foreground = _inkPrimary,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 14, 0)
+                Margin = new Thickness(0, 0, 12, 0)
             };
             var wInfoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            _weatherCondTb = new TextBlock { Text = "Cerah · Lokal", FontSize = 14.5, FontWeight = FontWeights.Medium, Foreground = _inkSecondary };
-            _weatherSubTb = new TextBlock { Text = "↑31° ↓25° · Lembap 80%", FontSize = 12.5, Foreground = _inkMuted, Margin = new Thickness(0, 2, 0, 0) };
+            _weatherCondTb = new TextBlock { Text = L.T("Cerah · Lokal", "Clear · Local"), FontSize = Math.Round(13.5 * Math.Max(0.88, heroScale), 1), FontWeight = FontWeights.Medium, Foreground = _inkPrimary };
+            _weatherSubTb = new TextBlock { Text = L.T("31° / 25° · Lembap 80%", "31° / 25° · Humidity 80%"), FontSize = Math.Round(12.0 * Math.Max(0.88, heroScale), 1), Foreground = _inkMuted, Margin = new Thickness(0, 1.5, 0, 0) };
             wInfoStack.Children.Add(_weatherCondTb);
             wInfoStack.Children.Add(_weatherSubTb);
 
@@ -1773,21 +2043,21 @@ namespace AuraBar
             // --- RIGHT HERO: Enlarged PhoneBox Media + Volume Card ---
             var mediaBody = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 
-            var mTop = new DockPanel { Margin = new Thickness(0, 0, 0, Math.Round(16 * hScale)) };
-            var coverHost = new Grid { Width = coverPx, Height = coverPx, Margin = new Thickness(0, 0, 16, 0), Cursor = Cursors.Hand, ToolTip = "Klik untuk fokus ke aplikasi pemutar musik" };
+            var mTop = new DockPanel { Margin = new Thickness(0, 0, 0, Math.Round(13 * heroScale)) };
+            var coverHost = new Grid { Width = coverPx, Height = coverPx, Margin = new Thickness(0, 0, 14, 0), Cursor = Cursors.Hand, ToolTip = L.T("Klik untuk fokus ke pemutar musik", "Click to focus media player") };
             coverHost.MouseLeftButtonDown += (s, e) => e.Handled = true;
             coverHost.MouseLeftButtonUp += (s, e) => { e.Handled = true; FocusActiveMediaWindow(); };
             var badgeGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
             badgeGrad.GradientStops.Add(new GradientStop(Color.FromRgb(236, 72, 153), 0.0));
             badgeGrad.GradientStops.Add(new GradientStop(Color.FromRgb(99, 102, 241), 1.0));
             badgeGrad.Freeze();
-            _mediaBadgeGlyph = UiHelpers.CreateGlyph("\uE8D6", Math.Round(31 * hScale), Brushes.White);
+            _mediaBadgeGlyph = UiHelpers.CreateGlyph("\uE8D6", Math.Round(28 * heroScale), Brushes.White);
             _mediaBadgeGlyph.HorizontalAlignment = HorizontalAlignment.Center;
             _mediaFallbackBadge = new Border
             {
                 Width = coverPx,
                 Height = coverPx,
-                CornerRadius = new CornerRadius(16),
+                CornerRadius = new CornerRadius(15),
                 Background = badgeGrad,
                 Child = new Grid { Children = { _mediaBadgeGlyph } }
             };
@@ -1797,8 +2067,8 @@ namespace AuraBar
             {
                 Width = coverPx,
                 Height = coverPx,
-                CornerRadius = new CornerRadius(16),
-                Clip = new RectangleGeometry(new Rect(0, 0, coverPx, coverPx), 16, 16),
+                CornerRadius = new CornerRadius(15),
+                Clip = new RectangleGeometry(new Rect(0, 0, coverPx, coverPx), 15, 15),
                 Visibility = Visibility.Collapsed,
                 Child = _mediaArtImg
             };
@@ -1809,20 +2079,20 @@ namespace AuraBar
 
             var mMeta = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 
-            // Top micro row: live dot + Source tag (CHROME / SPOTIFY / MODE FOKUS) + Source Switcher (⇄) or Idle Music Launchers
-            var srcRow = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            // Top micro row: live dot + Source tag (CHROME / SPOTIFY / FOKUS) + Source Switcher or Quick Launchers
+            var srcRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
 
             _mediaQuickLaunchPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            _mediaQuickLaunchPanel.Children.Add(CreateMusicQuickPill("\uE8D6", "YT Music", "Buka YouTube Music di Browser", () =>
+            _mediaQuickLaunchPanel.Children.Add(CreateMusicQuickPill("\uE8D6", "YT Music", L.T("Buka YouTube Music", "Open YouTube Music"), () =>
             {
                 try { Process.Start(new ProcessStartInfo("https://music.youtube.com") { UseShellExecute = true }); } catch { }
             }));
-            _mediaQuickLaunchPanel.Children.Add(CreateMusicQuickPill("\uE8D6", "Media", "Buka Windows Media Player", () =>
+            _mediaQuickLaunchPanel.Children.Add(CreateMusicQuickPill("\uE8D6", L.T("Pemutar", "Player"), L.T("Buka Windows Media Player", "Open Windows Media Player"), () =>
             {
                 try { Process.Start(new ProcessStartInfo("mswindowsmusic:") { UseShellExecute = true }); } catch { }
             }));
 
-            _mediaSwitchSrcBtn = CreateMusicQuickPill("\uE8AB", "Ganti", "Pindah sesi pemutar musik lain", () =>
+            _mediaSwitchSrcBtn = CreateMusicQuickPill("\uE8AB", L.T("Ganti", "Switch"), L.T("Pindah pemutar musik lain", "Switch media player"), () =>
             {
                 SystemMonitor.CycleMediaSession();
                 RefreshMediaAsync();
@@ -1835,7 +2105,7 @@ namespace AuraBar
             DockPanel.SetDock(rightMetaSlot, Dock.Right);
             srcRow.Children.Add(rightMetaSlot);
 
-            var leftSrc = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, ToolTip = "Klik untuk membuka pemutar aktif" };
+            var leftSrc = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, ToolTip = L.T("Klik untuk membuka pemutar aktif", "Click to open active player") };
             leftSrc.MouseLeftButtonDown += (s, e) => e.Handled = true;
             leftSrc.MouseLeftButtonUp += (s, e) => { e.Handled = true; FocusActiveMediaWindow(); };
             _mediaLiveDot = new Ellipse
@@ -1849,10 +2119,10 @@ namespace AuraBar
             };
             _mediaSourceTb = new TextBlock
             {
-                Text = "MODE FOKUS",
+                Text = "FOKUS",
                 FontSize = 10.5,
                 FontWeight = FontWeights.Bold,
-                Foreground = BrRose,
+                Foreground = SemBrRose,
                 VerticalAlignment = VerticalAlignment.Center
             };
             _hudEqPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom, Height = 11, Margin = new Thickness(7, 0, 0, 1), Visibility = Visibility.Collapsed };
@@ -1864,7 +2134,7 @@ namespace AuraBar
                     Width = 2.2,
                     Height = 5 + (eb % 2) * 3,
                     CornerRadius = new CornerRadius(1.1),
-                    Background = BrRose,
+                    Background = SemBrRose,
                     VerticalAlignment = VerticalAlignment.Bottom,
                     Margin = new Thickness(1, 0, 1, 0)
                 };
@@ -1878,18 +2148,18 @@ namespace AuraBar
 
             _mediaTitleTb = new TextBlock
             {
-                Text = "Focus · 25:00",
-                FontSize = 21.5,
+                Text = "Sesi Fokus · 25:00",
+                FontSize = Math.Round(20.5 * Math.Max(0.86, heroScale), 1),
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _inkPrimary,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             _mediaArtistTb = new TextBlock
             {
-                Text = "Putar YouTube / Media atau mulai fokus",
-                FontSize = 13,
+                Text = L.T("Klik Play untuk mulai, atau putar musik", "Click Play to start, or play music"),
+                FontSize = 12.5,
                 Foreground = _inkMuted,
-                Margin = new Thickness(0, 4, 0, 0),
+                Margin = new Thickness(0, 3, 0, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             mMeta.Children.Add(_mediaTitleTb);
@@ -1898,7 +2168,7 @@ namespace AuraBar
             mediaBody.Children.Add(mTop);
 
             // Real Seekable Progress Bar (click or drag to jump to any timestamp!)
-            _mediaProgHost = new Grid { Height = 18, Margin = new Thickness(0, 0, 0, 3), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = "Klik atau geser untuk melompat ke posisi lagu" };
+            _mediaProgHost = new Grid { Height = 16, Margin = new Thickness(0, 0, 0, 2), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = L.T("Klik atau geser untuk melompat ke posisi lagu", "Click or drag to seek track position") };
             _mediaProgFill = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = _inkPrimary, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
             _mediaProgHost.Children.Add(new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = _trackBg, VerticalAlignment = VerticalAlignment.Center, Child = _mediaProgFill });
             _mediaProgThumb = new Border { Width = 12, Height = 12, CornerRadius = new CornerRadius(6), Background = _inkPrimary, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0) };
@@ -1936,7 +2206,7 @@ namespace AuraBar
             };
             mediaBody.Children.Add(_mediaProgHost);
 
-            var timeMeta = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
+            var timeMeta = new DockPanel { Margin = new Thickness(0, 0, 0, Math.Round(12 * heroScale)) };
             _mediaRightTimeTb = new TextBlock { Text = "25:00", FontSize = 11.5, Foreground = _inkMuted };
             DockPanel.SetDock(_mediaRightTimeTb, Dock.Right);
             timeMeta.Children.Add(_mediaRightTimeTb);
@@ -1944,13 +2214,13 @@ namespace AuraBar
             timeMeta.Children.Add(_mediaLeftTimeTb);
             mediaBody.Children.Add(timeMeta);
 
-            // Bottom transport + wider inline Master Volume slider
+            // Bottom transport + inline Master Volume slider
             var ctrlDock = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
 
             var volRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             _volGlyph = UiHelpers.CreateGlyph("\uE767", 15, _inkSecondary);
             _volGlyph.HorizontalAlignment = HorizontalAlignment.Center;
-            var volMuteBtn = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = "Mute / Unmute", Child = new Grid { Children = { _volGlyph } } };
+            var volMuteBtn = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = L.T("Bisukan / Bunyikan", "Mute / Unmute"), Child = new Grid { Children = { _volGlyph } } };
             volMuteBtn.MouseLeftButtonDown += (s, e) => e.Handled = true;
             volMuteBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; AudioController.ToggleMute(); UpdateVolumeUi(); };
 
@@ -1965,7 +2235,7 @@ namespace AuraBar
             volSliderHost.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (_draggingVol) { _draggingVol = false; volSliderHost.ReleaseMouseCapture(); } };
             volSliderHost.MouseWheel += (s, e) => { e.Handled = true; AudioController.SetVolumePercent(AudioController.GetVolumePercent() + (e.Delta > 0 ? 4 : -4)); UpdateVolumeUi(); };
 
-            _volNumTb = new TextBlock { Text = "50", FontSize = 13, FontWeight = FontWeights.Medium, Foreground = _inkMuted, Width = 28, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            _volNumTb = new TextBlock { Text = "50", FontSize = 12.5, FontWeight = FontWeights.Medium, Foreground = _inkMuted, Width = 28, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
             volRow.Children.Add(volMuteBtn);
             volRow.Children.Add(volSliderHost);
             volRow.Children.Add(_volNumTb);
@@ -1973,24 +2243,24 @@ namespace AuraBar
             ctrlDock.Children.Add(volRow);
 
             var transport = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            _mediaPrevBtn = CreateMediaBtn("\uE892", 16, "Sebelumnya", async () =>
+            _mediaPrevBtn = CreateMediaBtn("\uE892", 15.5, L.T("Sebelumnya", "Previous"), async () =>
             {
                 await SystemMonitor.MediaSkipPreviousAsync();
                 ScheduleQuickMediaRefresh();
             });
 
-            _mediaPlayGlyph = UiHelpers.CreateGlyph("\uE768", 19, _surface.IsLightRegion ? Brushes.White : AuraTheme.BrushFromHex("#090B10"));
+            _mediaPlayGlyph = UiHelpers.CreateGlyph("\uE768", 18, _surface.IsLightRegion ? Brushes.White : AuraTheme.BrushFromHex("#090B10"));
             _mediaPlayGlyph.HorizontalAlignment = HorizontalAlignment.Center;
             var bigPlayScale = new ScaleTransform(1.0, 1.0);
             var bigPlay = new Border
             {
-                Width = 52,
-                Height = 52,
-                CornerRadius = new CornerRadius(26),
+                Width = playBtnPx,
+                Height = playBtnPx,
+                CornerRadius = new CornerRadius(playBtnPx / 2.0),
                 Background = _inkPrimary,
-                Margin = new Thickness(14, 0, 14, 0),
+                Margin = new Thickness(12, 0, 12, 0),
                 Cursor = Cursors.Hand,
-                ToolTip = "Play / Pause",
+                ToolTip = L.T("Putar / Jeda", "Play / Pause"),
                 RenderTransformOrigin = new Point(0.5, 0.5),
                 RenderTransform = bigPlayScale,
                 Child = new Grid { Children = { _mediaPlayGlyph } }
@@ -2029,7 +2299,7 @@ namespace AuraBar
                 }
             };
 
-            _mediaNextBtn = CreateMediaBtn("\uE893", 16, "Berikutnya", async () =>
+            _mediaNextBtn = CreateMediaBtn("\uE893", 16, L.T("Berikutnya", "Next"), async () =>
             {
                 await SystemMonitor.MediaSkipNextAsync();
                 ScheduleQuickMediaRefresh();
@@ -2086,7 +2356,7 @@ namespace AuraBar
                 // Layer 2: Interactive player controls & cover art
                 mediaLayers.Children.Add(new Border
                 {
-                    Padding = new Thickness(24, 20, 24, 18),
+                    Padding = new Thickness(20, 16, 20, 14),
                     Child = mediaBody
                 });
 
@@ -2098,15 +2368,15 @@ namespace AuraBar
                     var menuItems = new List<GlassMenuItem>();
                     if (_hasActiveMedia)
                     {
-                        menuItems.Add(new GlassMenuItem { Glyph = "\uE8A7", Label = "Fokus ke Pemutar Musik", OnClick = FocusActiveMediaWindow });
-                        menuItems.Add(new GlassMenuItem { Glyph = "\uE8AB", Label = "Ganti Sumber Musik", OnClick = () => { SystemMonitor.CycleMediaSession(); RefreshMediaAsync(); } });
+                        menuItems.Add(new GlassMenuItem { Glyph = "\uE8A7", Label = L.T("Fokus ke Pemutar Musik", "Focus Media Player"), OnClick = FocusActiveMediaWindow });
+                        menuItems.Add(new GlassMenuItem { Glyph = "\uE8AB", Label = L.T("Ganti Sumber Musik", "Switch Media Source"), OnClick = () => { SystemMonitor.CycleMediaSession(); RefreshMediaAsync(); } });
                     }
-                    menuItems.Add(new GlassMenuItem { Glyph = "\uE8D6", Label = "Buka YouTube Music", OnClick = () => { try { Process.Start(new ProcessStartInfo("https://music.youtube.com") { UseShellExecute = true }); } catch { } } });
-                    menuItems.Add(new GlassMenuItem { Glyph = "\uE768", Label = "Buka Media Player", OnClick = () => { try { Process.Start(new ProcessStartInfo("mswindowsmusic:") { UseShellExecute = true }); } catch { } } });
+                    menuItems.Add(new GlassMenuItem { Glyph = "\uE8D6", Label = L.T("Buka YouTube Music", "Open YouTube Music"), OnClick = () => { try { Process.Start(new ProcessStartInfo("https://music.youtube.com") { UseShellExecute = true }); } catch { } } });
+                    menuItems.Add(new GlassMenuItem { Glyph = "\uE768", Label = L.T("Buka Media Player", "Open Media Player"), OnClick = () => { try { Process.Start(new ProcessStartInfo("mswindowsmusic:") { UseShellExecute = true }); } catch { } } });
                     menuItems.Add(new GlassMenuItem
                     {
                         Glyph = "\uE767",
-                        Label = "Volume Mixer Per-Aplikasi",
+                        Label = L.T("Mixer Volume Per-Aplikasi", "Per-App Volume Mixer"),
                         OnClick = () =>
                         {
                             var vm = new VolumeMixerFlyout(_theme, UpdateVolumeUi);
@@ -2117,7 +2387,7 @@ namespace AuraBar
                             OpenHudFlyout(vm, mpt.X / mdpi, mpt.Y / mdpi);
                         }
                     });
-                    var menu = new DarkGlassMenuFlyout(_theme, "Kontrol Musik", menuItems);
+                    var menu = new DarkGlassMenuFlyout(_theme, L.T("Kontrol Musik", "Media Controls"), menuItems);
                     var pos = Mouse.GetPosition(this);
                     var sp = PointToScreen(pos);
                     double dpi = 1.0;
@@ -2143,45 +2413,46 @@ namespace AuraBar
             g.Children.Add(topGrid);
 
             // =========================================================================
-            // LOWER 4-CARD TALL LIVE SPARKLINE BENTO STRIP (controlled by ShowHudStats)
+            // LOWER MODULAR LIVE SPARKLINE BENTO STRIP (1..4 cards, individually toggleable!)
             // =========================================================================
-            _homeCpuValTb = null; _homeRamValTb = null; _homeNetValTb = null; _homeDiskPanel = null;
-            if (_cfg.ShowHudStats)
+            _homeCpuValTb = null; _homeCpuSubTb = null; _homeCpuLine = null; _homeCpuArea = null;
+            _homeRamValTb = null; _homeRamSubTb = null; _homeRamLine = null; _homeRamArea = null;
+            _homeNetValTb = null; _homeNetSubTb = null; _homeNetLine = null; _homeNetArea = null;
+            _homeDiskPanel = null; _homeAgendaHintTb = null;
+            if (showStatStrip)
             {
+                var activeCards = new List<Border>();
+                if (_cfg.ShowHudCpuCard)
+                    activeCards.Add(BuildSparklineCard("CPU", SemTeal, out _homeCpuValTb, out _homeCpuSubTb, out _homeCpuLine, out _homeCpuArea, _onOpenStats, L.T("Lihat detail proses & suhu CPU", "View CPU processes & temperature")));
+                if (_cfg.ShowHudRamCard)
+                    activeCards.Add(BuildSparklineCard("RAM", SemViolet, out _homeRamValTb, out _homeRamSubTb, out _homeRamLine, out _homeRamArea, _onOpenStats, L.T("Lihat penggunaan RAM per aplikasi", "View RAM usage per app")));
+                if (_cfg.ShowHudNetCard)
+                    activeCards.Add(BuildSparklineCard(L.T("JARINGAN", "NETWORK"), SemAmber, out _homeNetValTb, out _homeNetSubTb, out _homeNetLine, out _homeNetArea, () => SwitchPage(2), L.T("Lihat grafik lengkap di tab Sistem", "View detailed graph in System tab")));
+                if (_cfg.ShowHudStorageCard)
+                {
+                    var diskOuter = new DockPanel();
+                    var diskTop = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+                    _homeAgendaHintTb = new TextBlock { Text = L.T("Detail →", "Details →"), FontSize = 11, FontWeight = FontWeights.Medium, Foreground = _inkMuted, VerticalAlignment = VerticalAlignment.Center };
+                    DockPanel.SetDock(_homeAgendaHintTb, Dock.Right);
+                    diskTop.Children.Add(_homeAgendaHintTb);
+                    diskTop.Children.Add(new TextBlock { Text = L.T("PENYIMPANAN", "STORAGE"), FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = SemBrSky, VerticalAlignment = VerticalAlignment.Center });
+                    DockPanel.SetDock(diskTop, Dock.Top);
+                    diskOuter.Children.Add(diskTop);
+
+                    _homeDiskPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                    diskOuter.Children.Add(_homeDiskPanel);
+
+                    activeCards.Add(CreatePhoneBoxCard(diskOuter, () => SwitchPage(2), L.T("Lihat detail penyimpanan di tab Sistem", "View storage details in System tab"), new Thickness(18, 14, 18, 12), 20));
+                }
+
                 var botGrid = new Grid();
-                for (int c = 0; c < 4; c++)
+                for (int c = 0; c < activeCards.Count; c++)
                 {
                     if (c > 0) botGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
                     botGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    Grid.SetColumn(activeCards[c], c * 2);
+                    botGrid.Children.Add(activeCards[c]);
                 }
-
-                var cpuCard = BuildSparklineCard("CPU", SemTeal, out _homeCpuValTb, out _homeCpuSubTb, out _homeCpuLine, out _homeCpuArea, _onOpenStats, "Klik untuk detail proses CPU");
-                Grid.SetColumn(cpuCard, 0);
-                botGrid.Children.Add(cpuCard);
-
-                var ramCard = BuildSparklineCard("RAM", SemViolet, out _homeRamValTb, out _homeRamSubTb, out _homeRamLine, out _homeRamArea, _onOpenStats, "Klik untuk cek aplikasi boros RAM");
-                Grid.SetColumn(ramCard, 2);
-                botGrid.Children.Add(ramCard);
-
-                var netCard = BuildSparklineCard("NETWORK", SemAmber, out _homeNetValTb, out _homeNetSubTb, out _homeNetLine, out _homeNetArea, () => SwitchPage(2), "Klik untuk grafik detail System");
-                Grid.SetColumn(netCard, 4);
-                botGrid.Children.Add(netCard);
-
-                var diskOuter = new DockPanel();
-                var diskTop = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-                _homeAgendaHintTb = new TextBlock { Text = "", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = SemBrRose, VerticalAlignment = VerticalAlignment.Center };
-                DockPanel.SetDock(_homeAgendaHintTb, Dock.Right);
-                diskTop.Children.Add(_homeAgendaHintTb);
-                diskTop.Children.Add(new TextBlock { Text = "STORAGE", FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = SemBrSky, VerticalAlignment = VerticalAlignment.Center });
-                DockPanel.SetDock(diskTop, Dock.Top);
-                diskOuter.Children.Add(diskTop);
-
-                _homeDiskPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                diskOuter.Children.Add(_homeDiskPanel);
-
-                var diskCard = CreatePhoneBoxCard(diskOuter, () => SwitchPage(2), "Klik untuk detail Penyimpanan & System", new Thickness(18, 16, 18, 14), 20);
-                Grid.SetColumn(diskCard, 6);
-                botGrid.Children.Add(diskCard);
 
                 Grid.SetRow(botGrid, 2);
                 g.Children.Add(botGrid);
@@ -2197,7 +2468,7 @@ namespace AuraBar
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            var header = new StackPanel { Margin = new Thickness(18, 15, 18, 0) };
+            var header = new StackPanel { Margin = new Thickness(18, 13, 18, 0) };
             header.Children.Add(new TextBlock
             {
                 Text = title,
@@ -2209,10 +2480,10 @@ namespace AuraBar
             {
                 Text = "--",
                 FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"),
-                FontSize = 33,
+                FontSize = 30,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _inkPrimary,
-                Margin = new Thickness(0, 2, 0, 0)
+                Margin = new Thickness(0, 1, 0, 0)
             };
             subTb = new TextBlock
             {
@@ -2226,7 +2497,7 @@ namespace AuraBar
             Grid.SetRow(header, 0);
             g.Children.Add(header);
 
-            var sparkGrid = new Grid { Height = 54, Margin = new Thickness(0, 4, 0, 0), ClipToBounds = true };
+            var sparkGrid = new Grid { Height = 48, Margin = new Thickness(0, 4, 0, 0), ClipToBounds = true };
             var areaBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
             areaBrush.GradientStops.Add(new GradientStop(Color.FromArgb(100, color.R, color.G, color.B), 0.0));
             areaBrush.GradientStops.Add(new GradientStop(Color.FromArgb(6, color.R, color.G, color.B), 1.0));
@@ -2268,16 +2539,16 @@ namespace AuraBar
                 BorderBrush = _inkAccent,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(11),
-                Padding = new Thickness(12, 6, 12, 6),
+                Padding = new Thickness(12, 5, 12, 5),
                 Cursor = Cursors.Hand,
-                Child = UiHelpers.CreateText("+ Tambah / Kalender", 12, _inkPrimary, FontWeights.SemiBold)
+                Child = UiHelpers.CreateText(L.T("Kalender", "Calendar"), 12, _inkPrimary, FontWeights.SemiBold)
             };
             addBtn.MouseLeftButtonDown += (s, e) => e.Handled = true;
             addBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (_onOpenCalendar != null) _onOpenCalendar(); };
             DockPanel.SetDock(addBtn, Dock.Right);
             agTop.Children.Add(addBtn);
 
-            _planAgendaHeaderTb = new TextBlock { Text = "AGENDA HARI INI", FontSize = 13, FontWeight = FontWeights.Bold, Foreground = BrSky, VerticalAlignment = VerticalAlignment.Center };
+            _planAgendaHeaderTb = new TextBlock { Text = L.T("AGENDA HARI INI", "TODAY'S AGENDA"), FontSize = 13, FontWeight = FontWeights.Bold, Foreground = BrSky, VerticalAlignment = VerticalAlignment.Center };
             agTop.Children.Add(_planAgendaHeaderTb);
             DockPanel.SetDock(agTop, Dock.Top);
             agDock.Children.Add(agTop);
@@ -2297,7 +2568,7 @@ namespace AuraBar
                 Padding = new Thickness(10, 6, 10, 6),
                 FontSize = 12.5,
                 FontFamily = UiHelpers.UiFont,
-                ToolTip = "Ketik tugas baru lalu tekan Enter"
+                ToolTip = L.T("Ketik tugas baru lalu tekan Enter", "Type a new task and press Enter")
             };
             Action addQuickTask = () =>
             {
@@ -2316,7 +2587,7 @@ namespace AuraBar
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(12, 6, 12, 6),
                 Cursor = Cursors.Hand,
-                Child = UiHelpers.CreateText("Tambah", 12, Brushes.White, FontWeights.SemiBold)
+                Child = UiHelpers.CreateText(L.T("Tambah", "Add"), 12, Brushes.White, FontWeights.SemiBold)
             };
             quickBtn.MouseLeftButtonDown += (s, e) => e.Handled = true;
             quickBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; addQuickTask(); };
@@ -2341,21 +2612,21 @@ namespace AuraBar
 
             // Top-Right: Compact Focus Timer Card
             var focStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-            focStack.Children.Add(new TextBlock { Text = "FOCUS TIMER", FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = BrRose, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) });
+            focStack.Children.Add(new TextBlock { Text = L.T("TIMER FOKUS", "FOCUS TIMER"), FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = SemBrRose, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) });
 
             _planFocusBigTb = new TextBlock
             {
                 Text = "25:00",
                 FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI Light, Segoe UI"),
-                FontSize = 56,
+                FontSize = 52,
                 FontWeight = FontWeights.Light,
                 Foreground = _inkPrimary,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                LineHeight = 58
+                LineHeight = 54
             };
             _planFocusSubTb = new TextBlock
             {
-                Text = "Siap mulai sesi fokus",
+                Text = L.T("Siap mulai sesi fokus", "Ready to focus"),
                 FontSize = 12,
                 Foreground = _inkMuted,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -2375,7 +2646,7 @@ namespace AuraBar
                 Background = _inkPrimary,
                 Cursor = Cursors.Hand,
                 Margin = new Thickness(0, 0, 12, 0),
-                ToolTip = "Mulai / Jeda Focus Timer",
+                ToolTip = L.T("Mulai / Jeda Timer Fokus", "Start / Pause Focus Timer"),
                 Child = new Grid { Children = { _planFocusPlayGlyph } }
             };
             playCircle.MouseLeftButtonDown += (s, e) => e.Handled = true;
@@ -2388,7 +2659,7 @@ namespace AuraBar
                 Padding = new Thickness(14, 9, 14, 9),
                 VerticalAlignment = VerticalAlignment.Center,
                 Cursor = Cursors.Hand,
-                Child = UiHelpers.CreateText("Atur Preset", 12, _inkPrimary, FontWeights.Medium)
+                Child = UiHelpers.CreateText(L.T("Atur Waktu", "Set Time"), 12, _inkPrimary, FontWeights.Medium)
             };
             cfgTimerBtn.MouseLeftButtonDown += (s, e) => e.Handled = true;
             cfgTimerBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (_onOpenTimer != null) _onOpenTimer(); };
@@ -2397,7 +2668,7 @@ namespace AuraBar
             btnRow.Children.Add(cfgTimerBtn);
             focStack.Children.Add(btnRow);
 
-            _planSessionTb = new TextBlock { Text = "Screen Time Hari Ini: 0j 00m", FontSize = 11.5, Foreground = _inkMuted, HorizontalAlignment = HorizontalAlignment.Center };
+            _planSessionTb = new TextBlock { Text = L.T("Layar aktif: 0j 00m", "Screen time: 0h 00m"), FontSize = 11.5, Foreground = _inkMuted, HorizontalAlignment = HorizontalAlignment.Center };
             focStack.Children.Add(_planSessionTb);
 
             var focCard = CreatePhoneBoxCard(focStack, null, null, new Thickness(20, 14, 20, 14), 22, _heroMediaBg);
@@ -2409,7 +2680,7 @@ namespace AuraBar
             var scratchTop = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
             var scratchStatusTb = new TextBlock
             {
-                Text = "Tersimpan otomatis",
+                Text = L.T("Tersimpan otomatis", "Auto-saved"),
                 FontSize = 11,
                 Foreground = _inkMuted,
                 VerticalAlignment = VerticalAlignment.Center
@@ -2418,7 +2689,7 @@ namespace AuraBar
             scratchTop.Children.Add(scratchStatusTb);
             scratchTop.Children.Add(new TextBlock
             {
-                Text = "CATATAN CEPAT",
+                Text = L.T("CATATAN CEPAT", "QUICK NOTES"),
                 FontSize = 11.5,
                 FontWeight = FontWeights.Bold,
                 Foreground = BrAmber,
@@ -2449,13 +2720,13 @@ namespace AuraBar
                 FontFamily = UiHelpers.UiFont,
                 FontSize = 13,
                 VerticalContentAlignment = VerticalAlignment.Top,
-                ToolTip = "Tulis ide, link, atau catatan cepat — otomatis tersimpan"
+                ToolTip = L.T("Tulis ide, link, atau catatan cepat — otomatis tersimpan", "Write ideas, links, or quick notes — auto-saved")
             };
             scratchBox.PreviewMouseLeftButtonDown += (s, e) => FocusInputBox(scratchBox);
             scratchBox.TextChanged += (s, e) =>
             {
                 _cfg.Scratchpad = scratchBox.Text ?? "";
-                scratchStatusTb.Text = "Menyimpan...";
+                scratchStatusTb.Text = L.T("Menyimpan...", "Saving...");
                 if (_scratchSaveTimer == null)
                 {
                     _scratchSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
@@ -2463,7 +2734,7 @@ namespace AuraBar
                     {
                         _scratchSaveTimer.Stop();
                         ConfigManager.Save(_cfg);
-                        scratchStatusTb.Text = "Tersimpan ✓";
+                        scratchStatusTb.Text = L.T("Tersimpan ✓", "Saved ✓");
                     };
                 }
                 _scratchSaveTimer.Stop();
@@ -2506,7 +2777,7 @@ namespace AuraBar
             _sysCpuModelTb = new TextBlock { Text = _mon.CpuModelName, FontSize = 11.5, Foreground = _inkMuted, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 210, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(_sysCpuModelTb, Dock.Right);
             cpuTop.Children.Add(_sysCpuModelTb);
-            cpuTop.Children.Add(new TextBlock { Text = "PROCESSOR & GPU", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(ColTeal), VerticalAlignment = VerticalAlignment.Center });
+            cpuTop.Children.Add(new TextBlock { Text = L.T("PROSESOR & GPU", "PROCESSOR & GPU"), FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(SemTeal), VerticalAlignment = VerticalAlignment.Center });
             cpuHdr.Children.Add(cpuTop);
 
             var procRow = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
@@ -2527,7 +2798,7 @@ namespace AuraBar
             var cpuSpark = CreateWideSparkCanvas(ColTeal, out _sysCpuLine, out _sysCpuArea);
             Grid.SetRow(cpuSpark, 1);
             cpuG.Children.Add(cpuSpark);
-            var c1 = CreatePhoneBoxCard(cpuG, _onOpenStats, "Klik untuk detail proses CPU", new Thickness(0), 22);
+            var c1 = CreatePhoneBoxCard(cpuG, _onOpenStats, L.T("Klik untuk detail proses CPU", "Click for CPU process details"), new Thickness(0), 22);
             c1.ClipToBounds = true;
             Grid.SetRow(c1, 0); Grid.SetColumn(c1, 0);
             grid.Children.Add(c1);
@@ -2537,60 +2808,10 @@ namespace AuraBar
             _sysUptimeTb = new TextBlock { Text = "Up --", FontSize = 11.5, Foreground = _inkMuted, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(_sysUptimeTb, Dock.Right);
             memTop.Children.Add(_sysUptimeTb);
-            memTop.Children.Add(new TextBlock { Text = "MEMORY & STORAGE", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = BrViolet, VerticalAlignment = VerticalAlignment.Center });
+            memTop.Children.Add(new TextBlock { Text = L.T("MEMORI & PENYIMPANAN", "MEMORY & STORAGE"), FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(SemViolet), VerticalAlignment = VerticalAlignment.Center });
             memStack.Children.Add(memTop);
 
-            // Action toolbar cleanly placed below header (zero header crowding)
-            var memActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
-            var optRamTxt = UiHelpers.CreateText("Optimalkan RAM", 10.5, _inkPrimary, FontWeights.SemiBold);
-            var optRamBtn = new Border
-            {
-                Background = _accentSoft,
-                BorderBrush = _inkAccent,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(10, 3.5, 10, 3.5),
-                Cursor = Cursors.Hand,
-                ToolTip = "Bebaskan cache RAM tak terpakai secara aman tanpa menutup aplikasi",
-                Child = optRamTxt
-            };
-            optRamBtn.MouseLeftButtonDown += (s, e) => e.Handled = true;
-            optRamBtn.MouseLeftButtonUp += (s, e) =>
-            {
-                e.Handled = true;
-                optRamTxt.Text = "Mengoptimalkan...";
-                System.Threading.Tasks.Task.Run(() =>
-                {
-                    int freed = NativeMethods.OptimizeSystemRamMB();
-                    Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        _mon.UpdateMetrics();
-                        optRamTxt.Text = freed > 0 ? ("✓ -" + freed + " MB") : "✓ Optimal";
-                        Tick(true);
-                    }));
-                });
-            };
-            memActions.Children.Add(optRamBtn);
-
-            var junkTxt = UiHelpers.CreateText("Hapus Sampah", 10.5, _inkPrimary, FontWeights.SemiBold);
-            var junkBtn = new Border
-            {
-                Background = _trackBg,
-                BorderBrush = _cardBorder,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(10, 3.5, 10, 3.5),
-                Margin = new Thickness(8, 0, 0, 0),
-                Cursor = Cursors.Hand,
-                ToolTip = "Hapus permanen %TEMP%, Windows Temp, Prefetch & cache tanpa Recycle Bin",
-                Child = junkTxt
-            };
-            junkBtn.MouseLeftButtonDown += (s, e) => e.Handled = true;
-            junkBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; OpenJunkCleanerAtElement(junkBtn); };
-            memActions.Children.Add(junkBtn);
-            memStack.Children.Add(memActions);
-
-            var ramHdr = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            var ramHdr = new DockPanel { Margin = new Thickness(0, 6, 0, 5) };
             _sysRamValTb = new TextBlock { Text = "0 / 0 GB", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = _inkPrimary };
             DockPanel.SetDock(_sysRamValTb, Dock.Right);
             ramHdr.Children.Add(_sysRamValTb);
@@ -2602,7 +2823,7 @@ namespace AuraBar
 
             _sysDisksPanel = new StackPanel();
             memStack.Children.Add(_sysDisksPanel);
-            var c2 = CreatePhoneBoxCard(memStack, _onOpenStats, "Klik untuk cek aplikasi boros RAM", new Thickness(20, 15, 20, 14), 22);
+            var c2 = CreatePhoneBoxCard(memStack, _onOpenStats, L.T("Klik untuk cek aplikasi pemakai RAM", "Click to inspect top RAM apps"), new Thickness(20, 15, 20, 14), 22);
             Grid.SetRow(c2, 0); Grid.SetColumn(c2, 2);
             grid.Children.Add(c2);
 
@@ -2610,7 +2831,7 @@ namespace AuraBar
             netG.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             netG.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             var netHdr = new StackPanel { Margin = new Thickness(22, 18, 22, 0) };
-            netHdr.Children.Add(new TextBlock { Text = "NETWORK", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(ColAmber) });
+            netHdr.Children.Add(new TextBlock { Text = L.T("JARINGAN", "NETWORK"), FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(SemAmber) });
             var netVals = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
             _sysNetDownTb = new TextBlock { Text = "↓ 0 KB/s", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(ColAmber), Margin = new Thickness(0, 0, 22, 0) };
             _sysNetUpTb = new TextBlock { Text = "↑ 0 KB/s", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(ColSky) };
@@ -2631,14 +2852,14 @@ namespace AuraBar
             grid.Children.Add(c3);
 
             var batStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            batStack.Children.Add(new TextBlock { Text = "POWER & SESSION", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(ColEmerald), Margin = new Thickness(0, 0, 0, 10) });
-            _sysBatValTb = new TextBlock { Text = "100%", FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"), FontSize = 48, FontWeight = FontWeights.SemiBold, Foreground = _inkPrimary };
-            _sysBatSubTb = new TextBlock { Text = "Terhubung Daya AC", FontSize = 14, Foreground = _inkSecondary, Margin = new Thickness(0, 4, 0, 16) };
-            _sysScreenTimeTb = new TextBlock { Text = "Screen Time Hari Ini: 0j 00m", FontSize = 13, Foreground = _inkMuted };
+            batStack.Children.Add(new TextBlock { Text = L.T("DAYA & SESI", "POWER & SESSION"), FontSize = 12, FontWeight = FontWeights.Bold, Foreground = BrEmerald, Margin = new Thickness(0, 0, 0, 10) });
+            _sysBatValTb = new TextBlock { Text = "100%", FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"), FontSize = 46, FontWeight = FontWeights.SemiBold, Foreground = _inkPrimary };
+            _sysBatSubTb = new TextBlock { Text = L.T("Terhubung daya listrik", "Plugged in (AC)"), FontSize = 13.5, Foreground = _inkSecondary, Margin = new Thickness(0, 4, 0, 14) };
+            _sysScreenTimeTb = new TextBlock { Text = L.T("Layar aktif hari ini: 0j 00m", "Screen time today: 0h 00m"), FontSize = 12.5, Foreground = _inkMuted };
             batStack.Children.Add(_sysBatValTb);
             batStack.Children.Add(_sysBatSubTb);
             batStack.Children.Add(_sysScreenTimeTb);
-            var c4 = CreatePhoneBoxCard(batStack, _onOpenStats, "Klik untuk Monitor Sistem", new Thickness(22, 18, 22, 18), 22);
+            var c4 = CreatePhoneBoxCard(batStack, _onOpenStats, L.T("Klik untuk Monitor Sistem", "Click for System Monitor"), new Thickness(22, 18, 22, 18), 22);
             Grid.SetRow(c4, 2); Grid.SetColumn(c4, 2);
             grid.Children.Add(c4);
 
@@ -2825,7 +3046,7 @@ namespace AuraBar
                 double px = _mediaIsPlaying ? (w * 0.55) : (w * 0.25);
                 if (_mediaProgFill != null) _mediaProgFill.Width = px;
                 if (_mediaProgThumb != null) _mediaProgThumb.Margin = new Thickness(Math.Max(0, px - 6), 0, 0, 0);
-                if (_mediaLeftTimeTb != null) _mediaLeftTimeTb.Text = _mediaIsPlaying ? "Live" : "Dijeda";
+                if (_mediaLeftTimeTb != null) _mediaLeftTimeTb.Text = _mediaIsPlaying ? "Live" : L.T("Dijeda", "Paused");
                 if (_mediaRightTimeTb != null) _mediaRightTimeTb.Text = "Stream";
             }
         }
@@ -2885,18 +3106,22 @@ namespace AuraBar
             bool running = _isTimerRunning != null && _isTimerRunning();
             if (_mediaLiveDot != null) _mediaLiveDot.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
             if (_hudEqPanel != null) _hudEqPanel.Visibility = Visibility.Collapsed;
-            if (_mediaSourceTb != null) _mediaSourceTb.Text = "MODE FOKUS";
+            if (_mediaSourceTb != null) _mediaSourceTb.Text = L.T("FOKUS", "FOCUS");
             if (_mediaQuickLaunchPanel != null) _mediaQuickLaunchPanel.Visibility = Visibility.Visible;
             if (_mediaSwitchSrcBtn != null) _mediaSwitchSrcBtn.Visibility = Visibility.Collapsed;
-            _mediaTitleTb.Text = "Focus · " + tStr;
-            _mediaArtistTb.Text = running ? "Sesi fokus berjalan · Tetap tenang" : "Putar YouTube / Media atau klik play untuk fokus";
+            _mediaTitleTb.Text = running
+                ? (L.T("Fokus Berjalan", "Focus Active") + " · " + tStr)
+                : (L.T("Sesi Fokus", "Focus Session") + " · " + tStr);
+            _mediaArtistTb.Text = running
+                ? L.T("Tetap fokus — klik jeda kapan saja", "Stay focused — pause anytime")
+                : L.T("Klik Play untuk mulai, atau putar musik", "Click Play to start, or play music");
             if (_mediaPlayGlyph != null) _mediaPlayGlyph.Text = running ? "\uE769" : "\uE768";
             if (_mediaBadgeGlyph != null) _mediaBadgeGlyph.Text = "\uE916";
             if (_mediaArtWrap != null) _mediaArtWrap.Visibility = Visibility.Collapsed;
             if (_mediaFallbackBadge != null) _mediaFallbackBadge.Visibility = Visibility.Visible;
             if (_mediaBgImg != null) { _mediaBgImg.Source = null; _mediaBgImg.Visibility = Visibility.Collapsed; }
             if (_mediaBgScrim != null) _mediaBgScrim.Visibility = Visibility.Collapsed;
-            if (_mediaLeftTimeTb != null) _mediaLeftTimeTb.Text = running ? "Aktif" : "Siap";
+            if (_mediaLeftTimeTb != null) _mediaLeftTimeTb.Text = running ? L.T("Berjalan", "Running") : L.T("Siap", "Ready");
             if (_mediaRightTimeTb != null) _mediaRightTimeTb.Text = tStr;
             double w = (_mediaProgHost != null && _mediaProgHost.ActualWidth > 10) ? _mediaProgHost.ActualWidth : 400;
             double pw = running ? (w * 0.55) : (w * 0.22);
@@ -2931,7 +3156,7 @@ namespace AuraBar
                     string sub = info.Artist;
                     if (!string.IsNullOrEmpty(info.Album) && !string.Equals(info.Album, info.Title, StringComparison.OrdinalIgnoreCase))
                         sub = string.IsNullOrEmpty(sub) ? info.Album : (sub + " · " + info.Album);
-                    _mediaArtistTb.Text = string.IsNullOrEmpty(sub) ? (info.IsPlaying ? "Sedang diputar" : "Dijeda") : sub;
+                    _mediaArtistTb.Text = string.IsNullOrEmpty(sub) ? (info.IsPlaying ? L.T("Sedang diputar", "Now playing") : L.T("Dijeda", "Paused")) : sub;
                     if (_mediaPlayGlyph != null) _mediaPlayGlyph.Text = info.IsPlaying ? "\uE769" : "\uE768";
                     if (_mediaBadgeGlyph != null) _mediaBadgeGlyph.Text = "\uE8D6";
 
@@ -3004,7 +3229,7 @@ namespace AuraBar
 
             var now = DateTime.Now;
             var st = TimeSpan.FromSeconds(_cfg.ScreenTimeSeconds);
-            string stStr = string.Format("{0}j {1:00}m", (int)st.TotalHours, st.Minutes);
+            string stStr = L.FormatHoursMinutes((int)st.TotalHours, st.Minutes);
             string batStr = _mon.HasBattery ? (_mon.BatteryPercent + "%" + (_mon.IsCharging ? " ⚡" : "")) : "AC";
 
             if (_activePage == 0)
@@ -3015,14 +3240,14 @@ namespace AuraBar
                         ? _mon.PrayerTimes.GetNextPrayerSummary()
                         : "";
                     string nextStatus = !string.IsNullOrEmpty(nextP)
-                        ? string.Format("Baterai {0}  ·  {1}  ·  {2}", batStr, stStr, nextP)
-                        : string.Format("{0}  ·  Baterai {1}  ·  Screen Time {2}", Environment.MachineName, batStr, stStr);
+                        ? string.Format("{0}  ·  {1} {2}  ·  {3}", batStr, L.T("Aktif", "Active"), stStr, nextP)
+                        : string.Format("{0}  ·  {1} {2}  ·  {3} {4}", Environment.MachineName, L.T("Daya", "Power"), batStr, L.T("Aktif", "Active"), stStr);
                     if (nextStatus != _lastStatusStripStr) { _lastStatusStripStr = nextStatus; _statusStripTb.Text = nextStatus; }
                 }
 
                 string hStr = now.ToString("HH");
                 string mStr = now.ToString("mm");
-                string dStr = now.ToString("dddd, d MMMM", _idCulture);
+                string dStr = L.IsEn ? now.ToString("dddd, MMMM d", L.Culture) : now.ToString("dddd, d MMMM", L.Culture);
                 if (_hourTb != null && hStr != _lastHourStr) { _lastHourStr = hStr; _hourTb.Text = hStr; }
                 if (_minTb != null && mStr != _lastMinStr) { _lastMinStr = mStr; _minTb.Text = mStr; }
                 if (_secTb != null) _secTb.Text = now.ToString("ss");
@@ -3038,33 +3263,39 @@ namespace AuraBar
                         _weatherIconPath.Data = WeatherVector(w);
                     }
                     _weatherTempTb.Text = w.TempC;
-                    _weatherCondTb.Text = w.Condition + " · " + w.City;
+                    _weatherCondTb.Text = L.WeatherCondition(w.Condition) + " · " + w.City;
                     _weatherSubTb.Text = (string.IsNullOrEmpty(w.HighLow) ? "" : w.HighLow)
-                        + (string.IsNullOrEmpty(w.Humidity) ? "" : " · Lembap " + w.Humidity);
+                        + (string.IsNullOrEmpty(w.Humidity) ? "" : " · " + L.T("Lembap ", "Humidity ") + w.Humidity);
                 }
 
-                double cardW = Math.Max(180, (MainStageWidth - 42) / 4.0);
+                int statCount = Math.Max(1, VisibleHomeStatCardCount);
+                double cardW = Math.Max(180, (MainStageWidth - ((statCount - 1) * 14.0)) / statCount);
                 if (_homeCpuValTb != null)
                 {
                     _homeCpuValTb.Text = string.Format("{0:0}%", _mon.CpuPercent);
-                    string gpuSnippet = _mon.HasGpuSensor ? string.Format(" · GPU {0:0}%", _mon.GpuPercent) : "";
-                    string tempSnippet = _mon.HasTempSensor ? string.Format(" · {0:0}°C", _mon.CpuTempC) : "";
-                    _homeCpuSubTb.Text = Environment.ProcessorCount + "T" + gpuSnippet + tempSnippet;
-                    UpdateSparkline(_homeCpuLine, _homeCpuArea, _mon.CpuHistory, 100.0, cardW, 54);
+                    var parts = new List<string>();
+                    if (_mon.HasGpuSensor) parts.Add(string.Format("GPU {0:0}%", _mon.GpuPercent));
+                    if (_mon.HasTempSensor) parts.Add(string.Format("{0:0}°C", _mon.CpuTempC));
+                    if (parts.Count == 0) parts.Add(Environment.ProcessorCount + L.T(" Thread", " Threads"));
+                    _homeCpuSubTb.Text = string.Join(" · ", parts);
+                    UpdateSparkline(_homeCpuLine, _homeCpuArea, _mon.CpuHistory, 100.0, cardW, 48);
                 }
                 if (_homeRamValTb != null)
                 {
                     _homeRamValTb.Text = string.Format("{0:0.0} GB", _mon.RamUsedGB);
-                    _homeRamSubTb.Text = string.Format("/ {0:0.0} GB · {1:0}%", _mon.RamTotalGB, _mon.RamPercent);
-                    UpdateSparkline(_homeRamLine, _homeRamArea, _mon.RamHistory, 100.0, cardW, 54);
+                    _homeRamSubTb.Text = string.Format(L.T("dari {0:0.0} GB ({1:0}%)", "of {0:0.0} GB ({1:0}%)"), _mon.RamTotalGB, _mon.RamPercent);
+                    UpdateSparkline(_homeRamLine, _homeRamArea, _mon.RamHistory, 100.0, cardW, 48);
                 }
                 if (_homeNetValTb != null)
                 {
                     _homeNetValTb.Text = SystemMonitor.FormatSpeed(_mon.DownloadKBps);
                     _homeNetSubTb.Text = "↑ " + SystemMonitor.FormatSpeed(_mon.UploadKBps) + (_mon.IsOnline ? " · Online" : " · Offline");
-                    UpdateSparkline(_homeNetLine, _homeNetArea, _mon.NetDownHistory, 0, cardW, 54);
+                    UpdateSparkline(_homeNetLine, _homeNetArea, _mon.NetDownHistory, 0, cardW, 48);
                 }
                 RenderCompactDisks(cardW - 36);
+
+                int pendingNow = GetTodayPendingAgendaCount();
+                if (pendingNow != _lastPendingAgendaCount) RenderPageDots();
 
                 if (!_draggingVol)
                 {
@@ -3099,9 +3330,9 @@ namespace AuraBar
                 string tStr = _getTimerDisplay != null ? _getTimerDisplay() : "25:00";
                 bool running = _isTimerRunning != null && _isTimerRunning();
                 if (_planFocusBigTb != null) _planFocusBigTb.Text = tStr;
-                if (_planFocusSubTb != null) _planFocusSubTb.Text = running ? "Sesi fokus sedang berjalan..." : "Klik play untuk mulai sesi fokus";
+                if (_planFocusSubTb != null) _planFocusSubTb.Text = running ? L.T("Sesi fokus sedang berjalan", "Focus session running") : L.T("Klik Play untuk mulai", "Click Play to start");
                 if (_planFocusPlayGlyph != null) _planFocusPlayGlyph.Text = running ? "\uE769" : "\uE768";
-                if (_planSessionTb != null) _planSessionTb.Text = "Screen Time Hari Ini: " + stStr + "  ·  Baterai " + batStr;
+                if (_planSessionTb != null) _planSessionTb.Text = L.T("Layar aktif: ", "Screen time: ") + stStr + "  ·  " + L.T("Daya ", "Power ") + batStr;
             }
             else if (_activePage == 2)
             {
@@ -3143,8 +3374,8 @@ namespace AuraBar
                     _sysBatValTb.Text = _mon.HasBattery ? (_mon.BatteryPercent + "%") : "AC";
                     _sysBatSubTb.Text = !string.IsNullOrEmpty(_mon.BatteryRemainingText)
                         ? _mon.BatteryRemainingText
-                        : (_mon.HasBattery ? (_mon.IsCharging ? "Sedang Mengisi Daya ⚡" : "Mode Baterai") : "Daya Listrik Langsung");
-                    _sysScreenTimeTb.Text = "Screen Time Hari Ini: " + stStr + "  ·  " + (_mon.IsOnline ? "Terhubung Internet" : "Offline");
+                        : (_mon.HasBattery ? (_mon.IsCharging ? L.T("Sedang Mengisi Daya ⚡", "Charging ⚡") : L.T("Mode Baterai", "On Battery")) : L.T("Daya Listrik Langsung", "AC Power"));
+                    _sysScreenTimeTb.Text = L.T("Layar aktif hari ini: ", "Screen time today: ") + stStr + "  ·  " + (_mon.IsOnline ? "Online" : "Offline");
                 }
             }
 
@@ -3159,57 +3390,33 @@ namespace AuraBar
         private void RenderCompactDisks(double barW)
         {
             if (_homeDiskPanel == null) return;
-            string key = DateTime.Today.ToString("yyyy-MM-dd");
-            var todoList = _cfg.Todos ?? new List<TodoItem>();
-            int pending = todoList.Count(t => t != null && !t.Done && (string.IsNullOrEmpty(t.DateKey) || t.DateKey == key));
-            string sig = pending + "|" + string.Join(",", _mon.Drives.Take(2).Select(d => d.Name + ":" + Math.Round(d.UsedPercent) + ":" + Math.Round(d.FreeGB)));
+            var drives = _mon.Drives.Take(2).ToList();
+            string sig = string.Join(",", drives.Select(d => d.Name + ":" + Math.Round(d.UsedPercent) + ":" + Math.Round(d.FreeGB)));
             if (sig == _lastCompactDiskSig) return;
             _lastCompactDiskSig = sig;
 
             _homeDiskPanel.Children.Clear();
             if (_homeAgendaHintTb != null)
-                _homeAgendaHintTb.Text = pending > 0 ? ("Agenda: " + pending) : "Planner →";
+            {
+                double totalFree = _mon.Drives.Sum(d => d.FreeGB);
+                _homeAgendaHintTb.Text = totalFree > 0 ? string.Format(L.T("{0:0} GB kosong", "{0:0} GB free"), totalFree) : L.T("Detail →", "Details →");
+            }
 
             double usableBarW = Math.Max(120, barW);
-            foreach (var d in _mon.Drives.Take(2))
+            foreach (var d in drives)
             {
-                var row = new StackPanel { Margin = new Thickness(0, 3, 0, 10) };
+                var row = new StackPanel { Margin = new Thickness(0, 2, 0, 9) };
                 var top = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
                 var pctTb = new TextBlock { Text = string.Format("{0:0}%", d.UsedPercent), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = _inkPrimary };
                 DockPanel.SetDock(pctTb, Dock.Right);
                 top.Children.Add(pctTb);
-                top.Children.Add(new TextBlock { Text = string.Format("{0}  ({1:0} GB bebas)", d.Name, d.FreeGB), FontSize = 11.5, Foreground = _inkMuted });
+                top.Children.Add(new TextBlock { Text = string.Format(L.T("{0} · {1:0} GB kosong", "{0} · {1:0} GB free"), d.Name, d.FreeGB), FontSize = 11.5, Foreground = _inkMuted });
                 row.Children.Add(top);
 
-                var fill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = d.UsedPercent > 88 ? BrDanger : BrSky, HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(8, (d.UsedPercent / 100.0) * usableBarW) };
+                var fill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = d.UsedPercent > 88 ? BrDanger : SemBrSky, HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(8, (d.UsedPercent / 100.0) * usableBarW) };
                 row.Children.Add(new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = _trackBg, Child = fill });
                 _homeDiskPanel.Children.Add(row);
             }
-        }
-
-        private void OpenJunkCleanerAtElement(FrameworkElement anchor)
-        {
-            var jf = new JunkCleanerFlyout(_theme, _onJunkCleaned, () =>
-            {
-                _mon.UpdateMetrics();
-                RefreshDesktopShortcuts(true);
-                Tick(true);
-            });
-            double dpi = GetDpiScale();
-            if (dpi <= 0) dpi = 1.0;
-            double left = Left + Width / 2.0 - 180;
-            double top = Top + 80;
-            try
-            {
-                if (anchor != null)
-                {
-                    var pt = anchor.PointToScreen(new Point(0, anchor.ActualHeight + 6));
-                    left = (pt.X / dpi) - 80;
-                    top = pt.Y / dpi;
-                }
-            }
-            catch { }
-            OpenHudFlyout(jf, left, top);
         }
 
         private void RenderDetailedDisks(double barMaxW)
@@ -3246,17 +3453,17 @@ namespace AuraBar
             _planAgendaSig = sig;
 
             _planAgendaList.Children.Clear();
-            _planAgendaHeaderTb.Text = "AGENDA HARI INI  (" + items.Count + ")";
+            _planAgendaHeaderTb.Text = L.T("AGENDA HARI INI  (", "TODAY'S AGENDA  (") + items.Count + ")";
 
             if (items.Count == 0)
             {
                 _planAgendaList.Children.Add(new TextBlock
                 {
-                    Text = "Belum ada tugas aktif — klik '+ Tambah / Kalender' untuk menambahkan agenda baru.",
-                    FontSize = 13.5,
+                    Text = L.T("Belum ada agenda hari ini. Tulis tugas di atas lalu tekan Enter.", "No tasks for today. Type one above and press Enter."),
+                    FontSize = 13,
                     Foreground = _inkMuted,
                     TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 14, 0, 0)
+                    Margin = new Thickness(0, 12, 0, 0)
                 });
                 return;
             }
@@ -3264,7 +3471,7 @@ namespace AuraBar
             foreach (var item in items.Take(8))
             {
                 var todo = item;
-                var row = new DockPanel { Margin = new Thickness(0, 6, 0, 6), Cursor = Cursors.Hand, ToolTip = "Klik untuk tandai selesai" };
+                var row = new DockPanel { Margin = new Thickness(0, 6, 0, 6), Cursor = Cursors.Hand, ToolTip = L.T("Klik untuk tandai selesai", "Click to mark done") };
                 var ring = new Border
                 {
                     Width = 18,

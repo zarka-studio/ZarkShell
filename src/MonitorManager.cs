@@ -23,7 +23,7 @@ namespace AuraBar
         {
             get
             {
-                string tag = IsPrimary ? " (Utama)" : "";
+                string tag = IsPrimary ? L.T(" (Utama)", " (Primary)") : "";
                 return string.Format("Monitor {0}{1} · {2}×{3}", Index, tag, BoundsPx.Width, BoundsPx.Height);
             }
         }

@@ -1093,49 +1093,6 @@ namespace AuraBar
             keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
         }
 
-        private const uint PROCESS_QUERY_INFORMATION = 0x0400;
-        private const uint PROCESS_SET_QUOTA = 0x0100;
-
-        /// <summary>
-        /// Safely trims unused working-set pages across accessible user processes + AuraBar itself.
-        /// Never terminates or harms any running app; returns approximate reclaimed MB.
-        /// </summary>
-        public static int OptimizeSystemRamMB()
-        {
-            long availBefore = 0;
-            try
-            {
-                var m1 = new MEMORYSTATUSEX();
-                if (GlobalMemoryStatusEx(m1)) availBefore = (long)m1.ullAvailPhys;
-
-                foreach (var p in Process.GetProcesses())
-                {
-                    try
-                    {
-                        if (p.SessionId == 0) continue; // skip system services
-                        IntPtr h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA, false, (uint)p.Id);
-                        if (h != IntPtr.Zero)
-                        {
-                            try { EmptyWorkingSet(h); }
-                            finally { CloseHandle(h); }
-                        }
-                    }
-                    catch { }
-                    finally { try { p.Dispose(); } catch { } }
-                }
-                TrimMemory();
-
-                var m2 = new MEMORYSTATUSEX();
-                if (GlobalMemoryStatusEx(m2) && availBefore > 0)
-                {
-                    long delta = (long)m2.ullAvailPhys - availBefore;
-                    return Math.Max(0, (int)Math.Round(delta / (1024.0 * 1024.0)));
-                }
-            }
-            catch { }
-            return 0;
-        }
-
         public static bool IsFullscreenAppActive(IntPtr ownHwnd, Rectangle? targetMonitorBounds = null)
         {
             try
@@ -2031,13 +1988,13 @@ namespace AuraBar
         {
             isSys = false;
             exePath = null;
-            niceName = "Aplikasi";
+            niceName = L.T("Aplikasi", "App");
             try
             {
                 if (ctl.IsSystemSoundsSession() == 0)
                 {
                     isSys = true;
-                    niceName = "Suara Sistem";
+                    niceName = L.T("Suara Sistem", "System Sounds");
                     return "__SYSTEM__";
                 }
                 uint pid;

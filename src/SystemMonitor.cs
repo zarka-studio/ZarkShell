@@ -67,16 +67,14 @@ namespace AuraBar
                 if (Timings.TryGetValue(name, out t) && t > now)
                 {
                     var diff = t - now;
-                    string rem = diff.TotalHours >= 1
-                        ? string.Format("{0}j {1}m", (int)diff.TotalHours, diff.Minutes)
-                        : string.Format("{0}m", Math.Max(1, (int)Math.Ceiling(diff.TotalMinutes)));
-                    return string.Format("{0} {1:00}:{2:00} ({3})", name, t.Hours, t.Minutes, rem);
+                    string rem = L.FormatRemainingCompact(diff);
+                    return string.Format("{0} {1:00}:{2:00} ({3})", L.PrayerDisplayName(name), t.Hours, t.Minutes, rem);
                 }
             }
             // Past Isya -> show tomorrow's Subuh
             TimeSpan subuh;
             if (Timings.TryGetValue("Subuh", out subuh))
-                return string.Format("Subuh {0:00}:{1:00}", subuh.Hours, subuh.Minutes);
+                return string.Format("{0} {1:00}:{2:00}", L.PrayerDisplayName("Subuh"), subuh.Hours, subuh.Minutes);
             return "";
         }
     }
@@ -345,6 +343,11 @@ namespace AuraBar
             Task.Run(() => FetchWeatherWorker(preferredCity));
         }
 
+        public static string TranslateWeatherCondition(string raw)
+        {
+            return L.WeatherCondition(raw);
+        }
+
         private void FetchWeatherWorker(string preferredCity)
         {
             try
@@ -420,14 +423,14 @@ namespace AuraBar
                                 if (wd == null) continue;
                                 string minC = (wd.ContainsKey("mintempC") && wd["mintempC"] != null) ? wd["mintempC"].ToString() : "--";
                                 string maxC = (wd.ContainsKey("maxtempC") && wd["maxtempC"] != null) ? wd["maxtempC"].ToString() : "--";
-                                if (i == 0) hiLo = "H:" + maxC + "° L:" + minC + "°";
+                                if (i == 0) hiLo = maxC + "° / " + minC + "°";
 
-                                string dayLbl = i == 0 ? "Hari Ini" : (i == 1 ? "Besok" : "Lusa");
+                                string dayLbl = i == 0 ? L.T("Hari Ini", "Today") : (i == 1 ? L.T("Besok", "Tomorrow") : L.T("Lusa", "In 2 Days"));
                                 if (wd.ContainsKey("date") && wd["date"] != null)
                                 {
                                     DateTime parsedDt;
                                     if (DateTime.TryParse(wd["date"].ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out parsedDt) && i >= 2)
-                                        dayLbl = parsedDt.ToString("dddd", idCult);
+                                        dayLbl = parsedDt.ToString("dddd", L.Culture);
                                 }
 
                                 string dayCond = desc;
@@ -455,7 +458,7 @@ namespace AuraBar
                                     DayLabel = dayLbl,
                                     MinC = minC + "°",
                                     MaxC = maxC + "°",
-                                    Condition = dayCond
+                                    Condition = TranslateWeatherCondition(dayCond)
                                 });
                             }
                         }
@@ -472,7 +475,7 @@ namespace AuraBar
                         FeelsLikeC = feels,
                         Humidity = hum,
                         WindKmph = wind,
-                        Condition = desc,
+                        Condition = TranslateWeatherCondition(desc),
                         City = string.IsNullOrWhiteSpace(city) ? "Lokal" : city,
                         HighLow = hiLo,
                         IsNight = DateTime.Now.Hour >= 18 || DateTime.Now.Hour < 6,
@@ -509,7 +512,7 @@ namespace AuraBar
         public bool HasBattery { get; private set; }
         public string BatteryRemainingText { get; private set; }
         public bool IsOnline { get; private set; }
-        public string WifiName { get { return _cachedWifi; } }
+        public string WifiName { get { return _cachedWifi == "__CONNECTED__" ? L.T("Terhubung", "Connected") : _cachedWifi; } }
         public int BrightnessPercent { get { return _cachedBrightness; } }
 
         private DateTime _lastGpuCheck = DateTime.MinValue;
@@ -562,16 +565,17 @@ namespace AuraBar
             BatteryPercent = (int)Math.Round(ps.BatteryLifePercent * 100.0);
             if (BatteryPercent > 100) BatteryPercent = 100;
             IsCharging = ps.PowerLineStatus == PowerLineStatus.Online;
-            if (!HasBattery) BatteryRemainingText = "Daya AC (Desktop)";
-            else if (IsCharging) BatteryRemainingText = BatteryPercent >= 99 ? "Baterai Penuh · Daya AC" : "Mengisi daya · Terhubung AC";
+            if (!HasBattery) BatteryRemainingText = L.T("Daya AC (Desktop)", "AC Power (Desktop)");
+            else if (IsCharging) BatteryRemainingText = BatteryPercent >= 99 ? L.T("Baterai Penuh · Daya AC", "Fully Charged · AC Power") : L.T("Mengisi daya · Terhubung AC", "Charging · AC Power");
             else if (ps.BatteryLifeRemaining > 60)
             {
                 var rem = TimeSpan.FromSeconds(ps.BatteryLifeRemaining);
-                BatteryRemainingText = string.Format("Mode Baterai · ~{0}j {1:00}m tersisa", (int)rem.TotalHours, rem.Minutes);
+                BatteryRemainingText = L.T("Mode Baterai · ~" + L.FormatHoursMinutes((int)rem.TotalHours, rem.Minutes) + " tersisa",
+                    "On Battery · ~" + L.FormatHoursMinutes((int)rem.TotalHours, rem.Minutes) + " left");
             }
             else
             {
-                BatteryRemainingText = "Mode Baterai";
+                BatteryRemainingText = L.T("Mode Baterai", "On Battery");
             }
 
             // 4. Network + Live Download/Upload Speed
@@ -813,12 +817,12 @@ namespace AuraBar
                 };
                 using (var p = Process.Start(psi))
                 {
-                    if (p == null) { _cachedWifi = "Terhubung"; return; }
+                    if (p == null) { _cachedWifi = "__CONNECTED__"; return; }
                     var readTask = p.StandardOutput.ReadToEndAsync();
                     if (!p.WaitForExit(1800))
                     {
                         try { p.Kill(); } catch { }
-                        _cachedWifi = "Terhubung";
+                        _cachedWifi = "__CONNECTED__";
                         return;
                     }
                     string outStr = readTask.Wait(500) ? readTask.Result : "";
@@ -840,7 +844,7 @@ namespace AuraBar
                         }
                     }
                 }
-                _cachedWifi = "Terhubung";
+                _cachedWifi = "__CONNECTED__";
             }
             catch
             {

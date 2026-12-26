@@ -158,7 +158,7 @@ namespace AuraBar
                     var root = ser.DeserializeObject(json) as Dictionary<string, object>;
                     if (root == null || !root.ContainsKey("tag_name"))
                     {
-                        res.ErrorMessage = "Respons rilis GitHub tidak valid.";
+                        res.ErrorMessage = L.T("Respons rilis GitHub tidak valid.", "Invalid GitHub release response.");
                         return res;
                     }
 
@@ -223,11 +223,11 @@ namespace AuraBar
                         // No GitHub Release published yet — treat gracefully as up to date
                         res.Success = true;
                         res.HasUpdate = false;
-                        res.ErrorMessage = "Belum ada rilis publik yang dipublikasikan di GitHub.";
+                        res.ErrorMessage = L.T("Belum ada rilis publik yang dipublikasikan di GitHub.", "No public releases found on GitHub yet.");
                         LatestResult = res;
                         return res;
                     }
-                    res.ErrorMessage = "Gagal terhubung ke GitHub (" + wex.Status + ").";
+                    res.ErrorMessage = L.T("Gagal terhubung ke GitHub (", "Failed to reach GitHub (") + wex.Status + ").";
                     return res;
                 }
                 finally
@@ -237,7 +237,7 @@ namespace AuraBar
             }
             catch (Exception ex)
             {
-                res.ErrorMessage = "Gagal memeriksa pembaruan: " + ex.Message;
+                res.ErrorMessage = L.T("Gagal memeriksa pembaruan: ", "Failed to check updates: ") + ex.Message;
                 return res;
             }
         }
@@ -250,7 +250,7 @@ namespace AuraBar
         private static UpdateInstallResult DownloadAndInstallWorker(UpdateCheckResult info, Action<string> onProgress)
         {
             if (info == null || !info.HasUpdate)
-                return new UpdateInstallResult { Started = false, Message = "Sudah menggunakan versi terbaru." };
+                return new UpdateInstallResult { Started = false, Message = L.T("Sudah menggunakan versi terbaru.", "Already using the latest version.") };
 
             bool installed = IsInstalledMode();
             bool useSetup = installed && !string.IsNullOrEmpty(info.SetupDownloadUrl);
@@ -265,14 +265,14 @@ namespace AuraBar
                 return new UpdateInstallResult
                 {
                     Started = false,
-                    Message = "Rilis tidak menyertakan paket lengkap + SHA256SUMS.txt."
+                    Message = L.T("Rilis tidak menyertakan paket lengkap + SHA256SUMS.txt.", "Release is missing the package or SHA256SUMS.txt.")
                 };
             }
 
             lock (_updateLock)
             {
                 if (IsUpdating)
-                    return new UpdateInstallResult { Started = false, Message = "Proses pembaruan sedang berjalan..." };
+                    return new UpdateInstallResult { Started = false, Message = L.T("Proses pembaruan sedang berjalan...", "Update is already in progress...") };
                 IsUpdating = true;
             }
             string updatesDir = Path.Combine(
@@ -284,7 +284,7 @@ namespace AuraBar
                 Directory.CreateDirectory(updatesDir);
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
 
-                if (onProgress != null) onProgress("Mengambil checksum SHA-256...");
+                if (onProgress != null) onProgress(L.T("Mengambil checksum SHA-256...", "Fetching SHA-256 checksum..."));
                 string sumsText;
                 using (var wc = new UpdaterWebClient(10000))
                 {
@@ -299,11 +299,11 @@ namespace AuraBar
                     return new UpdateInstallResult
                     {
                         Started = false,
-                        Message = "Hash SHA-256 untuk " + targetAssetName + " tidak ditemukan — update dibatalkan."
+                        Message = L.Format("Hash SHA-256 untuk {0} tidak ditemukan — update dibatalkan.", "SHA-256 hash for {0} not found — update cancelled.", targetAssetName)
                     };
                 }
 
-                if (onProgress != null) onProgress("Mengunduh ZarkaShell v" + info.LatestVersion + "...");
+                if (onProgress != null) onProgress(L.T("Mengunduh ZarkaShell v", "Downloading ZarkaShell v") + info.LatestVersion + "...");
                 string ext = useSetup ? ".exe" : ".zip";
                 downloadedFile = Path.Combine(updatesDir, "update_" + Guid.NewGuid().ToString("N") + ext);
                 using (var wc = new UpdaterWebClient(45000))
@@ -312,7 +312,7 @@ namespace AuraBar
                     wc.DownloadFile(targetUrl, downloadedFile);
                 }
 
-                if (onProgress != null) onProgress("Memverifikasi keamanan SHA-256...");
+                if (onProgress != null) onProgress(L.T("Memverifikasi keamanan SHA-256...", "Verifying SHA-256 integrity..."));
                 string actualHash = ComputeSha256Hex(downloadedFile);
                 if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
                 {
@@ -320,13 +320,13 @@ namespace AuraBar
                     return new UpdateInstallResult
                     {
                         Started = false,
-                        Message = "Verifikasi SHA-256 tidak cocok — file ditolak demi keamanan."
+                        Message = L.T("Verifikasi SHA-256 tidak cocok — file ditolak demi keamanan.", "SHA-256 checksum mismatch — file rejected for security.")
                     };
                 }
 
                 if (useSetup)
                 {
-                    if (onProgress != null) onProgress("Memasang pembaruan v" + info.LatestVersion + "...");
+                    if (onProgress != null) onProgress(L.T("Memasang pembaruan v", "Installing update v") + info.LatestVersion + "...");
                     var psi = new ProcessStartInfo(downloadedFile, "--silent")
                     {
                         UseShellExecute = true
@@ -335,12 +335,12 @@ namespace AuraBar
                     return new UpdateInstallResult
                     {
                         Started = true,
-                        Message = "Memasang ZarkaShell v" + info.LatestVersion + "..."
+                        Message = L.T("Memasang ZarkaShell v", "Installing ZarkaShell v") + info.LatestVersion + "..."
                     };
                 }
                 else
                 {
-                    if (onProgress != null) onProgress("Mengekstrak versi portabel v" + info.LatestVersion + "...");
+                    if (onProgress != null) onProgress(L.T("Mengekstrak versi portabel v", "Extracting portable build v") + info.LatestVersion + "...");
                     string stagedExe = Path.Combine(updatesDir, "ZarkaShell_new_" + Guid.NewGuid().ToString("N") + ".exe");
                     bool extracted = false;
                     using (var zip = ZipFile.OpenRead(downloadedFile))
@@ -363,7 +363,7 @@ namespace AuraBar
                         return new UpdateInstallResult
                         {
                             Started = false,
-                            Message = "ZarkaShell.exe tidak ditemukan di dalam arsip ZIP."
+                            Message = L.T("ZarkaShell.exe tidak ditemukan di dalam arsip ZIP.", "ZarkaShell.exe was not found inside the ZIP archive.")
                         };
                     }
 
@@ -393,14 +393,14 @@ namespace AuraBar
                     return new UpdateInstallResult
                     {
                         Started = true,
-                        Message = "Memulai ulang dengan ZarkaShell v" + info.LatestVersion + "..."
+                        Message = L.T("Memulai ulang dengan ZarkaShell v", "Restarting with ZarkaShell v") + info.LatestVersion + "..."
                     };
                 }
             }
             catch (Exception ex)
             {
                 try { if (!string.IsNullOrEmpty(downloadedFile) && File.Exists(downloadedFile)) File.Delete(downloadedFile); } catch { }
-                return new UpdateInstallResult { Started = false, Message = "Gagal update: " + ex.Message };
+                return new UpdateInstallResult { Started = false, Message = L.T("Gagal update: ", "Update failed: ") + ex.Message };
             }
             finally
             {

@@ -14,27 +14,34 @@ using System.Windows.Threading;
 [assembly: AssemblyCompany("Zarka Studio")]
 [assembly: AssemblyProduct("ZarkaShell")]
 [assembly: AssemblyCopyright("Copyright © Zarka Studio")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 namespace AuraBar
 {
     public static class Log
     {
+        public static volatile bool Enabled = true;
         private static readonly object _logLock = new object();
         private static readonly string LogPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZarkaShell", "error.log");
 
         public static void Error(string where, Exception ex)
         {
+            if (!Enabled) return;
             try
             {
                 lock (_logLock)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
-                    // keep log small
+                    // Rotate log cleanly once it exceeds 256 KB so disk usage stays bounded without abrupt loss
                     var fi = new FileInfo(LogPath);
-                    if (fi.Exists && fi.Length > 256 * 1024) File.Delete(LogPath);
+                    if (fi.Exists && fi.Length > 256 * 1024)
+                    {
+                        string oldPath = LogPath + ".old";
+                        if (File.Exists(oldPath)) File.Delete(oldPath);
+                        File.Move(LogPath, oldPath);
+                    }
                     File.AppendAllText(LogPath, string.Format("[{0:yyyy-MM-dd HH:mm:ss}] {1}: {2}\r\n", DateTime.Now, where, ex));
                 }
             }
@@ -50,11 +57,6 @@ namespace AuraBar
         [STAThread]
         public static void Main(string[] args)
         {
-            if (args != null && args.Length > 0 && string.Equals(args[0], "--clean-admin", StringComparison.OrdinalIgnoreCase))
-            {
-                Environment.ExitCode = JunkCleaner.RunElevatedCli(args);
-                return;
-            }
             bool createdNew;
             _mutex = new Mutex(false, "Local\\ZarkaShell_SingleInstance_Mutex", out createdNew);
             bool acquired = false;

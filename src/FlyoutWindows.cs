@@ -325,55 +325,55 @@ namespace AuraBar
         {
             var stack = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
 
-            var title = UiHelpers.CreateText("Quick Toggles & Kontrol", 13.5, theme.TextPrimary, FontWeights.SemiBold);
+            var title = UiHelpers.CreateText(L.T("Kontrol Cepat", "Quick Controls"), 13.5, theme.TextPrimary, FontWeights.SemiBold);
             title.Margin = new Thickness(2, 0, 0, 10);
             stack.Children.Add(title);
 
             // Brightness slider
             int curBri = monitor.BrightnessPercent;
             var briVal = UiHelpers.CreateText(curBri + "%", 11.5, theme.TextSecondary);
-            stack.Children.Add(CreateMiniSlider("\uE706", "Kecerahan Layar", curBri, 5, 100, briVal, v =>
+            stack.Children.Add(CreateMiniSlider("\uE706", L.T("Kecerahan Layar", "Screen Brightness"), curBri, 5, 100, briVal, v =>
             {
                 monitor.SetBrightness(v);
                 briVal.Text = v + "%";
                 if (onRefreshBar != null) onRefreshBar();
             }));
 
-            // Switches (LumaBar Quick Toggles!)
-            stack.Children.Add(CreateActionButton("📶 Pengaturan Wi-Fi (" + (string.IsNullOrEmpty(monitor.WifiName) ? "Settings" : monitor.WifiName) + ")", () =>
+            // Switches
+            stack.Children.Add(CreateActionButton("Wi-Fi (" + (string.IsNullOrEmpty(monitor.WifiName) ? L.T("Pengaturan", "Settings") : monitor.WifiName) + ")", () =>
             {
                 Close();
                 try { Process.Start(new ProcessStartInfo("ms-settings:network-wifi") { UseShellExecute = true }); } catch { }
             }));
-            stack.Children.Add(CreateActionButton("🔵 Pengaturan Bluetooth & Perangkat", () =>
+            stack.Children.Add(CreateActionButton(L.T("Bluetooth & Perangkat", "Bluetooth & Devices"), () =>
             {
                 Close();
                 try { Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true }); } catch { }
             }));
-            stack.Children.Add(CreateSwitchRow("\uE720", "Bisukan Mikrofon (Mic Mute)", AudioController.IsMicMuted(), v =>
+            stack.Children.Add(CreateSwitchRow("\uE720", L.T("Bisukan Mikrofon", "Mute Microphone"), AudioController.IsMicMuted(), v =>
             {
                 AudioController.ToggleMicMute();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE74F", "Mute Speakers", AudioController.IsMuted(), v =>
+            stack.Children.Add(CreateSwitchRow("\uE74F", L.T("Bisukan Speaker", "Mute Speakers"), AudioController.IsMuted(), v =>
             {
                 AudioController.ToggleMute();
                 if (onRefreshBar != null) onRefreshBar();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE708", "Keep Awake (Jangan Tidur)", cfg.KeepAwake, v =>
+            stack.Children.Add(CreateSwitchRow("\uE708", L.T("Layar Tetap Menyala", "Keep Awake"), cfg.KeepAwake, v =>
             {
                 cfg.KeepAwake = v;
                 NativeMethods.SetKeepAwake(v);
                 ConfigManager.Save(cfg);
             }));
-            stack.Children.Add(CreateSwitchRow("\uE7F4", "Tampilkan Ikon Desktop", NativeMethods.AreDesktopIconsVisible(), v =>
+            stack.Children.Add(CreateSwitchRow("\uE7F4", L.T("Ikon Desktop Bawaan", "Desktop Icons"), NativeMethods.AreDesktopIconsVisible(), v =>
             {
                 NativeMethods.ToggleDesktopIcons();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE793", "Windows Dark Mode", SystemMonitor.IsWindowsDarkMode(), v =>
+            stack.Children.Add(CreateSwitchRow("\uE793", L.T("Mode Gelap Windows", "Windows Dark Mode"), SystemMonitor.IsWindowsDarkMode(), v =>
             {
                 SystemMonitor.ToggleWindowsDarkMode();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE737", "Ganti Taskbar Windows", cfg.HideNativeTaskbar, v =>
+            stack.Children.Add(CreateSwitchRow("\uE737", L.T("Ganti Taskbar Windows", "Replace Windows Taskbar"), cfg.HideNativeTaskbar, v =>
             {
                 cfg.HideNativeTaskbar = v;
                 ConfigManager.Save(cfg);
@@ -391,12 +391,12 @@ namespace AuraBar
             btnGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
             btnGrid.RowDefinitions.Add(new RowDefinition());
 
-            var trayBtn = CreateActionButton("^ Intip System Tray", () => { Close(); if (onPeekTray != null) onPeekTray(); }, true);
-            var nightBtn = CreateActionButton("Cahaya Malam", () => { Close(); try { Process.Start(new ProcessStartInfo("ms-settings:nightlight") { UseShellExecute = true }); } catch { } });
-            var notifBtn = CreateActionButton("Notifikasi (Win+N)", () => { Close(); NativeMethods.OpenNotifications(); });
-            var batBtn = CreateActionButton("Hemat Baterai", () => { Close(); try { Process.Start(new ProcessStartInfo("ms-settings:powersleep") { UseShellExecute = true }); } catch { } });
-            var snipBtn = CreateActionButton("Screenshot", () => { Close(); try { Process.Start(new ProcessStartInfo("ms-screenclip:") { UseShellExecute = true }); } catch { } });
-            var lockBtn = CreateActionButton("Kunci Layar", () => { Close(); NativeMethods.LockWorkStation(); });
+            var trayBtn = CreateActionButton(L.T("^ Ikon Tray", "^ System Tray"), () => { Close(); if (onPeekTray != null) onPeekTray(); }, true);
+            var nightBtn = CreateActionButton(L.T("Cahaya Malam", "Night Light"), () => { Close(); try { Process.Start(new ProcessStartInfo("ms-settings:nightlight") { UseShellExecute = true }); } catch { } });
+            var notifBtn = CreateActionButton(L.T("Notifikasi", "Notifications"), () => { Close(); NativeMethods.OpenNotifications(); });
+            var batBtn = CreateActionButton(L.T("Hemat Baterai", "Battery Saver"), () => { Close(); try { Process.Start(new ProcessStartInfo("ms-settings:powersleep") { UseShellExecute = true }); } catch { } });
+            var snipBtn = CreateActionButton(L.T("Tangkapan Layar", "Screenshot"), () => { Close(); try { Process.Start(new ProcessStartInfo("ms-screenclip:") { UseShellExecute = true }); } catch { } });
+            var lockBtn = CreateActionButton(L.T("Kunci Layar", "Lock Screen"), () => { Close(); NativeMethods.LockWorkStation(); });
 
             Grid.SetRow(trayBtn, 0); Grid.SetColumn(trayBtn, 0);
             Grid.SetRow(nightBtn, 0); Grid.SetColumn(nightBtn, 2);
@@ -470,8 +470,8 @@ namespace AuraBar
             var calStack = new StackPanel();
             var navDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
 
-            var nextBtn = UiHelpers.CreateIconButton(theme, "\uE76C", 11, "Bulan Berikutnya", () => { _viewMonth = _viewMonth.AddMonths(1); RenderCalendar(); });
-            var prevBtn = UiHelpers.CreateIconButton(theme, "\uE76B", 11, "Bulan Sebelumnya", () => { _viewMonth = _viewMonth.AddMonths(-1); RenderCalendar(); });
+            var nextBtn = UiHelpers.CreateIconButton(theme, "\uE76C", 11, L.T("Bulan Berikutnya", "Next Month"), () => { _viewMonth = _viewMonth.AddMonths(1); RenderCalendar(); });
+            var prevBtn = UiHelpers.CreateIconButton(theme, "\uE76B", 11, L.T("Bulan Sebelumnya", "Previous Month"), () => { _viewMonth = _viewMonth.AddMonths(-1); RenderCalendar(); });
             DockPanel.SetDock(nextBtn, Dock.Right);
             DockPanel.SetDock(prevBtn, Dock.Right);
             navDock.Children.Add(nextBtn);
@@ -483,7 +483,9 @@ namespace AuraBar
 
             // Day headers
             var hdrGrid = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-            string[] dayNames = { "Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min" };
+            string[] dayNames = L.IsEn
+                ? new[] { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+                : new[] { "Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min" };
             for (int c = 0; c < 7; c++)
             {
                 hdrGrid.ColumnDefinitions.Add(new ColumnDefinition());
@@ -533,7 +535,7 @@ namespace AuraBar
                 FontFamily = UiHelpers.UiFont
             };
             _newAgendaBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) AddAgenda(); };
-            var addBtn = CreateActionButton("Tambah", () => AddAgenda(), true);
+            var addBtn = CreateActionButton(L.T("Tambah", "Add"), () => AddAgenda(), true);
             Grid.SetColumn(_newAgendaBox, 0);
             Grid.SetColumn(addBtn, 2);
             addGrid.Children.Add(_newAgendaBox);
@@ -561,8 +563,7 @@ namespace AuraBar
 
         private void RenderCalendar()
         {
-            var idCulture = CultureInfo.GetCultureInfo("id-ID");
-            _monthTitle.Text = _viewMonth.ToString("MMMM yyyy", idCulture);
+            _monthTitle.Text = _viewMonth.ToString("MMMM yyyy", L.Culture);
             _daysGrid.Children.Clear();
 
             int firstDow = ((int)_viewMonth.DayOfWeek + 6) % 7; // Monday = 0
@@ -645,15 +646,14 @@ namespace AuraBar
 
         private void RenderAgenda()
         {
-            var idCulture = CultureInfo.GetCultureInfo("id-ID");
             string key = _selectedDate.ToString("yyyy-MM-dd");
-            _agendaHeader.Text = (_selectedDate == DateTime.Today ? "Hari Ini · " : "") + _selectedDate.ToString("ddd, dd MMM", idCulture);
+            _agendaHeader.Text = (_selectedDate == DateTime.Today ? L.T("Hari Ini · ", "Today · ") : "") + _selectedDate.ToString("ddd, dd MMM", L.Culture);
             _agendaPanel.Children.Clear();
 
             var items = (_cfg.Todos ?? new List<TodoItem>()).Where(t => t != null && (string.IsNullOrEmpty(t.DateKey) || t.DateKey == key)).ToList();
             if (items.Count == 0)
             {
-                _agendaPanel.Children.Add(UiHelpers.CreateText("Tidak ada jadwal/tugas di tanggal ini.", 11.5, Theme.TextSecondary));
+                _agendaPanel.Children.Add(UiHelpers.CreateText(L.T("Tidak ada jadwal/tugas di tanggal ini.", "No tasks scheduled for this date."), 11.5, Theme.TextSecondary));
                 return;
             }
 
@@ -711,16 +711,16 @@ namespace AuraBar
             "explorer", "svchost", "dwm", "csrss", "wininit", "lsass", "services", "smss", "winlogon", "sihost", "ctfmon", "taskhostw", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost"
         };
 
-        public SystemStatsFlyout(AuraTheme theme, SystemMonitor monitor, AppConfig cfg = null, Action onOpenJunkCleaner = null) : base(theme, 344, 520)
+        public SystemStatsFlyout(AuraTheme theme, SystemMonitor monitor, AppConfig cfg = null) : base(theme, 344, 520)
         {
             var stack = new StackPanel();
 
             var topDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
             var st = cfg != null ? TimeSpan.FromSeconds(cfg.ScreenTimeSeconds) : monitor.SessionDuration;
-            var screenTime = UiHelpers.CreateText(string.Format("Hari ini: {0}j {1}m", (int)st.TotalHours, st.Minutes), 11.5, theme.Accent, FontWeights.SemiBold);
+            var screenTime = UiHelpers.CreateText(L.T("Hari ini: ", "Today: ") + L.FormatHoursMinutes((int)st.TotalHours, st.Minutes), 11.5, theme.Accent, FontWeights.SemiBold);
             DockPanel.SetDock(screenTime, Dock.Right);
             topDock.Children.Add(screenTime);
-            topDock.Children.Add(UiHelpers.CreateText("Monitor Sistem & RAM", 13.5, theme.TextPrimary, FontWeights.SemiBold));
+            topDock.Children.Add(UiHelpers.CreateText(L.T("Monitor Sistem & RAM", "System & RAM Monitor"), 13.5, theme.TextPrimary, FontWeights.SemiBold));
             stack.Children.Add(topDock);
 
             stack.Children.Add(CreateMetricBar(
@@ -732,7 +732,7 @@ namespace AuraBar
             if (monitor.HasGpuSensor)
             {
                 stack.Children.Add(CreateMetricBar(
-                    "GPU (" + (string.IsNullOrEmpty(monitor.GpuModelName) ? "Grafis" : monitor.GpuModelName) + ")",
+                    "GPU (" + (string.IsNullOrEmpty(monitor.GpuModelName) ? L.T("Grafis", "Graphics") : monitor.GpuModelName) + ")",
                     string.Format("{0:0}%", monitor.GpuPercent),
                     monitor.GpuPercent,
                     AuraTheme.BrushFromHex("#38BDF8")));
@@ -741,19 +741,19 @@ namespace AuraBar
             Brush ramColor = monitor.RamPercent >= 88 ? AuraTheme.BrushFromHex("#F87171")
                            : monitor.RamPercent >= 75 ? AuraTheme.BrushFromHex("#FBBF24")
                            : AuraTheme.BrushFromHex("#22C55E");
-            stack.Children.Add(CreateMetricBar("RAM Terpakai",
+            stack.Children.Add(CreateMetricBar(L.T("RAM Terpakai", "Memory Used"),
                 string.Format("{0:0.0} / {1:0.0} GB ({2:0}%)", monitor.RamUsedGB, monitor.RamTotalGB, monitor.RamPercent),
                 monitor.RamPercent, ramColor));
 
             // Battery & Thermal Sensor quick pill
             var hwInfoDock = new DockPanel();
-            string tempBadge = monitor.HasTempSensor ? string.Format("Suhu {0:0.0}°C", monitor.CpuTempC) : "Suhu: N/A";
+            string tempBadge = monitor.HasTempSensor ? string.Format(L.T("Suhu {0:0.0}°C", "Temp {0:0.0}°C"), monitor.CpuTempC) : L.T("Suhu: N/A", "Temp: N/A");
             var tempTb = UiHelpers.CreateText(tempBadge, 11, monitor.HasTempSensor ? AuraTheme.BrushFromHex("#FBBF24") : theme.TextSecondary, FontWeights.SemiBold);
             DockPanel.SetDock(tempTb, Dock.Right);
             hwInfoDock.Children.Add(tempTb);
             string batLabel = monitor.HasBattery
-                ? string.Format("Baterai {0}% · {1}", monitor.BatteryPercent, monitor.BatteryRemainingText ?? "")
-                : "Daya AC (Desktop)";
+                ? string.Format(L.T("Baterai {0}% · {1}", "Battery {0}% · {1}"), monitor.BatteryPercent, monitor.BatteryRemainingText ?? "")
+                : L.T("Daya AC (Desktop)", "AC Power (Desktop)");
             var batTb = UiHelpers.CreateText(batLabel, 11, theme.TextSecondary);
             batTb.TextTrimming = TextTrimming.CharacterEllipsis;
             hwInfoDock.Children.Add(batTb);
@@ -785,7 +785,7 @@ namespace AuraBar
                 Child = netDock
             });
 
-            var subTitle = UiHelpers.CreateText("Aplikasi Pemakai RAM Terbesar", 11.5, theme.TextSecondary, FontWeights.SemiBold);
+            var subTitle = UiHelpers.CreateText(L.T("Aplikasi Pemakai RAM Terbesar", "Top Memory Apps"), 11.5, theme.TextSecondary, FontWeights.SemiBold);
             subTitle.Margin = new Thickness(0, 8, 0, 6);
             stack.Children.Add(subTitle);
 
@@ -793,47 +793,13 @@ namespace AuraBar
             PopulateTopProcs(listPanel);
             stack.Children.Add(listPanel);
 
-            var footer = new Grid { Margin = new Thickness(0, 10, 0, 0) };
-            footer.ColumnDefinitions.Add(new ColumnDefinition());
-            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            footer.ColumnDefinitions.Add(new ColumnDefinition());
-
-            Button optBtn = null;
-            optBtn = CreateActionButton("Optimalkan RAM", () =>
-            {
-                optBtn.Content = "Proses...";
-                System.Threading.Tasks.Task.Run(() =>
-                {
-                    int freed = NativeMethods.OptimizeSystemRamMB();
-                    Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        monitor.UpdateMetrics();
-                        PopulateTopProcs(listPanel);
-                        optBtn.Content = freed > 0 ? ("✓ -" + freed + " MB") : "✓ Optimal";
-                    }));
-                });
-            });
             var tmBtn = CreateActionButton("Task Manager", () =>
             {
                 try { Process.Start("taskmgr.exe"); } catch { }
                 Close();
             }, true);
-            Grid.SetColumn(optBtn, 0);
-            Grid.SetColumn(tmBtn, 2);
-            footer.Children.Add(optBtn);
-            footer.Children.Add(tmBtn);
-            stack.Children.Add(footer);
-
-            if (onOpenJunkCleaner != null)
-            {
-                var junkBtn = CreateActionButton("Bersihkan Sampah (%TEMP%, Prefetch...)", () =>
-                {
-                    Close();
-                    onOpenJunkCleaner();
-                });
-                junkBtn.Margin = new Thickness(0, 7, 0, 0);
-                stack.Children.Add(junkBtn);
-            }
+            tmBtn.Margin = new Thickness(0, 10, 0, 0);
+            stack.Children.Add(tmBtn);
 
             RootBorder.Child = stack;
         }
@@ -852,7 +818,7 @@ namespace AuraBar
                     var procNameCopy = p.Name;
                     var closeBtn = new TextBlock
                     {
-                        Text = "Tutup",
+                        Text = L.T("Tutup", "Close"),
                         FontSize = 11,
                         Foreground = AuraTheme.BrushFromHex("#FCA5A5"),
                         Cursor = Cursors.Hand,
@@ -941,6 +907,8 @@ namespace AuraBar
         private readonly Dictionary<string, Button> _barMonitorButtons = new Dictionary<string, Button>();
         private readonly Dictionary<string, Button> _hudMonitorButtons = new Dictionary<string, Button>();
         private readonly Dictionary<string, Button> _hudPresetButtons = new Dictionary<string, Button>();
+        private readonly Dictionary<int, Button> _hudScaleButtons = new Dictionary<int, Button>();
+        private readonly Dictionary<string, Button> _hudStatCardButtons = new Dictionary<string, Button>();
         private readonly List<Tuple<string, Border>> _studioCards = new List<Tuple<string, Border>>();
         private readonly List<TextBlock> _sectionHeaders = new List<TextBlock>();
         private readonly Border[] _tabButtons = new Border[4];
@@ -955,6 +923,8 @@ namespace AuraBar
         private bool _syncingHudSlider;
         private SmoothScrollViewer _scroller;
         private bool _builtIsDark;
+        private string _builtLang;
+        private readonly Dictionary<string, Button> _langButtons = new Dictionary<string, Button>();
 
         public SettingsFlyout(AuraTheme theme, AppConfig cfg, Action onApplySettings, Action onLiveStyleOnly, Action onExit, Action onCheckDayNight = null, Action onExitForUpdate = null, Action onUpdateStatusChanged = null, Action onResetHud = null) : base(theme, 344, 640)
         {
@@ -980,12 +950,16 @@ namespace AuraBar
             var onExit = _onExit;
 
             _builtIsDark = theme.IsDark;
+            _builtLang = L.CurrentLang;
             _swatches.Clear();
             _themeButtons.Clear();
             _fitButtons.Clear();
             _barMonitorButtons.Clear();
             _hudMonitorButtons.Clear();
             _hudPresetButtons.Clear();
+            _hudScaleButtons.Clear();
+            _hudStatCardButtons.Clear();
+            _langButtons.Clear();
             _studioCards.Clear();
             _sectionHeaders.Clear();
 
@@ -998,18 +972,23 @@ namespace AuraBar
 
             // ---- Sticky header ----
             var header = new DockPanel { Margin = new Thickness(2, 0, 2, 8) };
-            var closeBtn = UiHelpers.CreateIconButton(theme, "\uE711", 11, "Tutup (Esc)", () => Close());
+            var closeBtn = UiHelpers.CreateIconButton(theme, "\uE711", 11, L.T("Tutup (Esc)", "Close (Esc)"), () => Close());
             DockPanel.SetDock(closeBtn, Dock.Right);
             header.Children.Add(closeBtn);
             var titles = new StackPanel();
-            titles.Children.Add(UiHelpers.CreateText("Pengaturan ZarkaShell", 14.5, theme.TextPrimary, FontWeights.Bold));
-            titles.Children.Add(UiHelpers.CreateText("by Zarka Studio · Perubahan langsung aktif", 10.5, theme.TextSecondary));
+            titles.Children.Add(UiHelpers.CreateText(L.T("Pengaturan ZarkaShell", "ZarkaShell Settings"), 14.5, theme.TextPrimary, FontWeights.Bold));
+            titles.Children.Add(UiHelpers.CreateText(L.T("Perubahan langsung diterapkan", "Changes apply instantly"), 10.5, theme.TextSecondary));
             header.Children.Add(titles);
             outer.Children.Add(header);
 
             // ---- 4-Tab Categorized Navigation Bar (clean, easy-to-scan settings!) ----
             var tabStrip = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            string[] tabNames = { "Tampilan", "Tata Letak", "Otomatis", "Sistem" };
+            string[] tabNames = {
+                L.T("Tampilan", "Appearance"),
+                L.T("Tata Letak", "Layout"),
+                L.T("Otomatis", "Auto"),
+                L.T("Sistem", "System")
+            };
             string[] tabGlyphs = { "\uE790", "\uE7F4", "\uE945", "\uE713" };
             for (int ti = 0; ti < 4; ti++)
             {
@@ -1059,21 +1038,21 @@ namespace AuraBar
             // TAB 0: TAMPILAN (Tema, Wallpaper, Transparansi, Ukuran)
             // =========================================================================
             var stack = tabAppearance;
-            stack.Children.Add(SectionHeader("Studio Tema & Wallpaper (1-Klik)"));
+            stack.Children.Add(SectionHeader(L.T("Tema & Wallpaper", "Themes & Wallpaper")));
             stack.Children.Add(BuildStudioPresetGrid(WallpaperStudio.Presets, false));
 
-            stack.Children.Add(FieldLabel("Koleksi Gambar Pemandangan (HUD Bening)"));
+            stack.Children.Add(FieldLabel(L.T("Wallpaper Pemandangan", "Scenic Wallpapers")));
             stack.Children.Add(BuildStudioPresetGrid(WallpaperStudio.ArtworkPresets, true));
 
-            var customWallBtn = CreateActionButton("Pilih Gambar Wallpaper Sendiri…", () =>
+            var customWallBtn = CreateActionButton(L.T("Pilih Gambar Sendiri…", "Choose Custom Image…"), () =>
             {
                 SuspendAutoClose = true;
                 try
                 {
                     var dlg = new OpenFileDialog
                     {
-                        Title = "Pilih Gambar Wallpaper (Semua Virtual Desktop & Lock Screen)",
-                        Filter = "Gambar (*.jpg;*.jpeg;*.png;*.bmp)|*.jpg;*.jpeg;*.png;*.bmp"
+                        Title = L.T("Pilih Gambar Wallpaper (Semua Virtual Desktop & Lock Screen)", "Choose Wallpaper Image (All Virtual Desktops & Lock Screen)"),
+                        Filter = L.T("Gambar (*.jpg;*.jpeg;*.png;*.bmp)|*.jpg;*.jpeg;*.png;*.bmp", "Images (*.jpg;*.jpeg;*.png;*.bmp)|*.jpg;*.jpeg;*.png;*.bmp")
                     };
                     if (dlg.ShowDialog() == true)
                     {
@@ -1105,15 +1084,17 @@ namespace AuraBar
                     Activate();
                 }
             });
-            customWallBtn.ToolTip = "Pasang foto sendiri — otomatis menyesuaikan kartu HUD jadi bening agar gambarnya terlihat jelas!";
+            customWallBtn.ToolTip = L.T("Pasang foto sendiri — otomatis menyesuaikan kartu HUD jadi bening agar gambarnya terlihat jelas!", "Use your own photo — automatically switches HUD cards to clear so the wallpaper shines through!");
             customWallBtn.Margin = new Thickness(0, 0, 0, 8);
             stack.Children.Add(customWallBtn);
 
-            stack.Children.Add(FieldLabel("Penyesuaian Layar Wallpaper"));
+            stack.Children.Add(FieldLabel(L.T("Skala Wallpaper", "Wallpaper Fit")));
 
             var fitRow = new Grid { Margin = new Thickness(0, 2, 0, 8) };
             string[] fitKeys = new string[] { "Fill", "Fit", "Stretch", "Center" };
-            string[] fitLabels = new string[] { "Penuh", "Pas Utuh", "Rentang", "Tengah" };
+            string[] fitLabels = L.IsEn
+                ? new string[] { "Fill", "Fit", "Stretch", "Center" }
+                : new string[] { "Penuh", "Pas Utuh", "Rentang", "Tengah" };
             for (int fi = 0; fi < fitKeys.Length; fi++)
             {
                 if (fi > 0) fitRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
@@ -1139,8 +1120,8 @@ namespace AuraBar
             stack.Children.Add(fitRow);
 
             // Move Auto Day/Night into Tab 2 (Otomatis) below; keep Appearance tab focused on Visual Style!
-            tabAuto.Children.Add(SectionHeader("Otomatisasi Kondisi Cerdas"));
-            tabAuto.Children.Add(CreateSwitchRow("\uE706", "Auto Tema Siang / Malam (06:00 & 18:00)", cfg.AutoDayNightTheme, v =>
+            tabAuto.Children.Add(SectionHeader(L.T("Otomatisasi", "Automation")));
+            tabAuto.Children.Add(CreateSwitchRow("\uE706", L.T("Tema Siang / Malam (06:00 & 18:00)", "Auto Day / Night Theme (06:00 & 18:00)"), cfg.AutoDayNightTheme, v =>
             {
                 cfg.AutoDayNightTheme = v;
                 ConfigManager.Save(cfg);
@@ -1148,18 +1129,18 @@ namespace AuraBar
                 else onApplySettings();
                 RefreshSelection();
             }));
-            tabAuto.Children.Add(CreateSwitchRow("\uEBA7", "Mode Hemat Baterai Otomatis", cfg.AutoBatterySaver, v =>
+            tabAuto.Children.Add(CreateSwitchRow("\uEBA7", L.T("Hemat Baterai Otomatis", "Auto Battery Saver"), cfg.AutoBatterySaver, v =>
             {
                 cfg.AutoBatterySaver = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            tabAuto.Children.Add(SliderBlock("Batas Aktif Hemat Baterai", 10, 50, cfg.BatterySaverThreshold, "%",
+            tabAuto.Children.Add(SliderBlock(L.T("Batas Hemat Baterai", "Battery Saver Threshold"), 10, 50, cfg.BatterySaverThreshold, "%",
                 v => { cfg.BatterySaverThreshold = v; },
-                () => ConfigManager.Save(cfg), "Turunkan efek GPU & kecerahan saat baterai di bawah batas ini"));
-            tabAuto.Children.Add(CreateSwitchRow("\uE7FC", "Mode Gaming Otomatis (Fullscreen)", cfg.AutoGamingMode, v =>
+                () => ConfigManager.Save(cfg), L.T("Kurangi efek visual & kecerahan di bawah batas ini", "Reduce effects & brightness below this level")));
+            tabAuto.Children.Add(CreateSwitchRow("\uE7FC", L.T("Mode Gaming (Layar Penuh)", "Auto Gaming Mode (Fullscreen)"), cfg.AutoGamingMode, v =>
             {
                 cfg.AutoGamingMode = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            tabAuto.Children.Add(CreateSwitchRow("\uE823", "Jadwal Kerja (Senin–Jumat, buka Planner)", cfg.WorkScheduleEnabled, v =>
+            tabAuto.Children.Add(CreateSwitchRow("\uE823", L.T("Jadwal Kerja (Sen–Jum, buka Agenda)", "Work Schedule (Mon–Fri, open Planner)"), cfg.WorkScheduleEnabled, v =>
             {
                 cfg.WorkScheduleEnabled = v; ConfigManager.Save(cfg); onApplySettings();
             }));
@@ -1169,36 +1150,36 @@ namespace AuraBar
             workHoursGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             workHoursGrid.ColumnDefinitions.Add(new ColumnDefinition());
             Button wStartBtn = null, wEndBtn = null;
-            wStartBtn = CreateActionButton(string.Format("Mulai: {0:00}:00", cfg.WorkStartHour), () =>
+            wStartBtn = CreateActionButton(string.Format(L.T("Mulai: {0:00}:00", "Start: {0:00}:00"), cfg.WorkStartHour), () =>
             {
                 cfg.WorkStartHour = (cfg.WorkStartHour + 1) % 24;
-                wStartBtn.Content = string.Format("Mulai: {0:00}:00", cfg.WorkStartHour);
+                wStartBtn.Content = string.Format(L.T("Mulai: {0:00}:00", "Start: {0:00}:00"), cfg.WorkStartHour);
                 ConfigManager.Save(cfg);
                 onApplySettings();
             }, false);
-            wEndBtn = CreateActionButton(string.Format("Selesai: {0:00}:00", cfg.WorkEndHour), () =>
+            wEndBtn = CreateActionButton(string.Format(L.T("Selesai: {0:00}:00", "End: {0:00}:00"), cfg.WorkEndHour), () =>
             {
                 cfg.WorkEndHour = (cfg.WorkEndHour + 1) % 24;
-                wEndBtn.Content = string.Format("Selesai: {0:00}:00", cfg.WorkEndHour);
+                wEndBtn.Content = string.Format(L.T("Selesai: {0:00}:00", "End: {0:00}:00"), cfg.WorkEndHour);
                 ConfigManager.Save(cfg);
                 onApplySettings();
             }, false);
-            wStartBtn.ToolTip = "Klik untuk menggeser jam mulai kerja";
-            wEndBtn.ToolTip = "Klik untuk menggeser jam selesai kerja";
+            wStartBtn.ToolTip = L.T("Klik untuk menggeser jam mulai kerja", "Click to cycle work start hour");
+            wEndBtn.ToolTip = L.T("Klik untuk menggeser jam selesai kerja", "Click to cycle work end hour");
             Grid.SetColumn(wStartBtn, 0); Grid.SetColumn(wEndBtn, 2);
             workHoursGrid.Children.Add(wStartBtn); workHoursGrid.Children.Add(wEndBtn);
             tabAuto.Children.Add(workHoursGrid);
 
-            tabAuto.Children.Add(CreateSwitchRow("\uE708", "Pengingat Jadwal Sholat (Kemenag RI)", cfg.ShowPrayerTimes, v =>
+            tabAuto.Children.Add(CreateSwitchRow("\uE708", L.T("Pengingat Jadwal Sholat (Kemenag RI)", "Prayer Times Reminder"), cfg.ShowPrayerTimes, v =>
             {
                 cfg.ShowPrayerTimes = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            tabAuto.Children.Add(CreateSwitchRow("\uE7E8", "Jalankan Otomatis saat Windows Nyala", SystemMonitor.IsAutoStartEnabled(), v =>
+            tabAuto.Children.Add(CreateSwitchRow("\uE7E8", L.T("Jalankan saat Windows Mulai", "Start with Windows"), SystemMonitor.IsAutoStartEnabled(), v =>
             {
                 SystemMonitor.SetAutoStart(v);
             }));
 
-            stack.Children.Add(FieldLabel("Warna Aksen"));
+            stack.Children.Add(FieldLabel(L.T("Warna Aksen", "Accent Color")));
             var swatchPanel = new WrapPanel { Margin = new Thickness(0, 2, 0, 12) };
             string[,] accents = {
                 { "Blue", "#3B82F6" }, { "Pink", "#EC4899" }, { "Purple", "#A855F7" },
@@ -1235,7 +1216,7 @@ namespace AuraBar
             }
             stack.Children.Add(swatchPanel);
 
-            stack.Children.Add(FieldLabel("Gaya Tema (Kaca & Non-Kaca)"));
+            stack.Children.Add(FieldLabel(L.T("Gaya Tampilan", "Visual Style")));
             var themeGrid = new Grid { Margin = new Thickness(0, 4, 0, 12) };
             themeGrid.ColumnDefinitions.Add(new ColumnDefinition());
             themeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
@@ -1274,7 +1255,7 @@ namespace AuraBar
             }
             stack.Children.Add(themeGrid);
 
-            stack.Children.Add(CreateSwitchRow("\uE790", "Sinkron Aksen Otomatis dari Wallpaper", cfg.AutoSyncWallpaperAccent, v =>
+            stack.Children.Add(CreateSwitchRow("\uE790", L.T("Ambil Warna Aksen dari Wallpaper", "Sync Accent Color from Wallpaper"), cfg.AutoSyncWallpaperAccent, v =>
             {
                 cfg.AutoSyncWallpaperAccent = v;
                 if (v)
@@ -1294,22 +1275,22 @@ namespace AuraBar
                 onApplySettings();
                 RefreshSelection();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE706", "Efek Kaca Liquid Refraction (Monolith)", cfg.EnableLiquidRefraction, v =>
+            stack.Children.Add(CreateSwitchRow("\uE706", L.T("Efek Kaca Cair", "Liquid Glass Refraction"), cfg.EnableLiquidRefraction, v =>
             {
                 cfg.EnableLiquidRefraction = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE8A7", "Live Preview Jendela 60 FPS saat Hover", cfg.EnableLivePreviews, v =>
+            stack.Children.Add(CreateSwitchRow("\uE8A7", L.T("Pratinjau Jendela saat Hover", "Live Window Previews on Hover"), cfg.EnableLivePreviews, v =>
             {
                 cfg.EnableLivePreviews = v; ConfigManager.Save(cfg); onApplySettings();
             }));
 
-            stack.Children.Add(SliderBlock("Opasitas Kaca", 10, 95, cfg.OpacityPercent, "%",
+            stack.Children.Add(SliderBlock(L.T("Ketebalan Kaca Bar", "Bar Glass Opacity"), 10, 95, cfg.OpacityPercent, "%",
                 v => { cfg.OpacityPercent = v; if (onLiveStyleOnly != null) onLiveStyleOnly(); },
-                () => ConfigManager.Save(cfg), "Makin kecil makin bening"));
-            stack.Children.Add(SliderBlock("Corner Radius", 0, 100, cfg.CornerRadiusPercent, "%",
+                () => ConfigManager.Save(cfg), L.T("Lebih rendah = lebih transparan", "Lower = more transparent")));
+            stack.Children.Add(SliderBlock(L.T("Kelengkungan Sudut", "Corner Radius"), 0, 100, cfg.CornerRadiusPercent, "%",
                 v => { cfg.CornerRadiusPercent = v; if (onLiveStyleOnly != null) onLiveStyleOnly(); },
                 () => ConfigManager.Save(cfg), null));
-            stack.Children.Add(SliderBlock("Ukuran Dock", 75, 110, cfg.DockSizePercent, "%",
+            stack.Children.Add(SliderBlock(L.T("Ukuran Taskbar", "Taskbar Size"), 75, 110, cfg.DockSizePercent, "%",
                 v => { cfg.DockSizePercent = v; },
                 () => { ConfigManager.Save(cfg); onApplySettings(); }, null));
 
@@ -1317,19 +1298,19 @@ namespace AuraBar
             // TAB 1: TATA LETAK (Posisi Bar, Multi-Monitor, Smart Desktop, Widget Bar)
             // =========================================================================
             stack = tabLayout;
-            stack.Children.Add(SectionHeader("Posisi Floating Bar"));
+            stack.Children.Add(SectionHeader(L.T("Posisi Floating Bar", "Floating Bar Position")));
             var posGrid = new Grid { Margin = new Thickness(0, 2, 0, 8) };
             posGrid.ColumnDefinitions.Add(new ColumnDefinition());
             posGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             posGrid.ColumnDefinitions.Add(new ColumnDefinition());
-            _topBtn = CreateActionButton("Atas", () =>
+            _topBtn = CreateActionButton(L.T("Atas", "Top"), () =>
             {
                 cfg.Position = "Top";
                 ConfigManager.Save(cfg);
                 Close();
                 onApplySettings();
             }, cfg.Position == "Top");
-            _botBtn = CreateActionButton("Bawah", () =>
+            _botBtn = CreateActionButton(L.T("Bawah", "Bottom"), () =>
             {
                 cfg.Position = "Bottom";
                 ConfigManager.Save(cfg);
@@ -1342,28 +1323,49 @@ namespace AuraBar
             posGrid.Children.Add(_botBtn);
             stack.Children.Add(posGrid);
 
-            tabSystem.Children.Add(SectionHeader("Perilaku Taskbar & Desktop"));
-            tabSystem.Children.Add(CreateSwitchRow("\uE737", "Sembunyikan Taskbar Bawaan", cfg.HideNativeTaskbar, v =>
+            tabSystem.Children.Add(SectionHeader(L.T("Bahasa / Language", "Language / Bahasa")));
+            var langGrid = new Grid { Margin = new Thickness(0, 2, 0, 8) };
+            langGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            langGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            langGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            Action<string> pickLang = code =>
+            {
+                cfg.Language = L.Normalize(code);
+                L.SetLanguage(cfg.Language);
+                ConfigManager.Save(cfg);
+                onApplySettings();
+                RefreshSelection();
+            };
+            var idBtn = CreateActionButton("Indonesia", () => pickLang("id"), !L.IsEn);
+            var enBtn = CreateActionButton("English", () => pickLang("en"), L.IsEn);
+            Grid.SetColumn(idBtn, 0); Grid.SetColumn(enBtn, 2);
+            langGrid.Children.Add(idBtn); langGrid.Children.Add(enBtn);
+            _langButtons["id"] = idBtn;
+            _langButtons["en"] = enBtn;
+            tabSystem.Children.Add(langGrid);
+
+            tabSystem.Children.Add(SectionHeader(L.T("Perilaku Taskbar & Desktop", "Taskbar & Desktop Behavior")));
+            tabSystem.Children.Add(CreateSwitchRow("\uE737", L.T("Sembunyikan Taskbar Bawaan", "Hide Native Windows Taskbar"), cfg.HideNativeTaskbar, v =>
             {
                 cfg.HideNativeTaskbar = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            tabSystem.Children.Add(CreateSwitchRow("\uE740", "Auto-Hide saat Fullscreen", cfg.AutoHideFullscreen, v =>
+            tabSystem.Children.Add(CreateSwitchRow("\uE740", L.T("Auto-Hide saat Fullscreen", "Auto-Hide on Fullscreen"), cfg.AutoHideFullscreen, v =>
             {
                 cfg.AutoHideFullscreen = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            tabSystem.Children.Add(CreateSwitchRow("\uE75B", "Smart Dodge (Sembunyi saat Tertutup Jendela)", cfg.SmartDodgeBar, v =>
+            tabSystem.Children.Add(CreateSwitchRow("\uE75B", L.T("Sembunyi Otomatis saat Tertutup Jendela", "Smart Dodge Overlapping Windows"), cfg.SmartDodgeBar, v =>
             {
                 cfg.SmartDodgeBar = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            tabSystem.Children.Add(CreateSwitchRow("\uED1A", "Sembunyikan Ikon Desktop Bawaan", !NativeMethods.AreDesktopIconsVisible(), v =>
+            tabSystem.Children.Add(CreateSwitchRow("\uED1A", L.T("Sembunyikan Ikon Desktop Bawaan", "Hide Native Desktop Icons"), !NativeMethods.AreDesktopIconsVisible(), v =>
             {
                 NativeMethods.SetDesktopIconsVisible(!v);
             }));
 
             // --- MULTI-MONITOR & TATA LETAK ---
             var allScreens = MonitorManager.GetAllScreens();
-            stack.Children.Add(SectionHeader("Multi-Monitor (" + allScreens.Count + " Layar Terdeteksi)"));
-            stack.Children.Add(FieldLabel("Monitor Taskbar"));
+            stack.Children.Add(SectionHeader(L.T("Multi-Monitor (" + allScreens.Count + " Layar Terdeteksi)", "Multi-Monitor (" + allScreens.Count + " Detected)")));
+            stack.Children.Add(FieldLabel(L.T("Monitor Taskbar", "Taskbar Monitor")));
             var barMonGrid = new Grid { Margin = new Thickness(0, 2, 0, 6) };
             barMonGrid.ColumnDefinitions.Add(new ColumnDefinition());
             barMonGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
@@ -1378,12 +1380,12 @@ namespace AuraBar
                 onApplySettings();
                 RefreshSelection();
             };
-            var bAll = CreateActionButton("Semua", () => setBarMode("All"), false);
-            bAll.ToolTip = "Tampilkan Floating Bar di setiap monitor yang terhubung";
-            var bPri = CreateActionButton("Utama", () => setBarMode("Primary"), false);
-            bPri.ToolTip = "Tampilkan Floating Bar hanya di monitor utama";
-            var bCur = CreateActionButton("Ikuti Kursor", () => setBarMode("FollowCursor"), false);
-            bCur.ToolTip = "Bar otomatis berpindah mengikuti monitor tempat kursor berada";
+            var bAll = CreateActionButton(L.T("Semua", "All"), () => setBarMode("All"), false);
+            bAll.ToolTip = L.T("Tampilkan Floating Bar di setiap monitor yang terhubung", "Show Floating Bar on every connected monitor");
+            var bPri = CreateActionButton(L.T("Utama", "Primary"), () => setBarMode("Primary"), false);
+            bPri.ToolTip = L.T("Tampilkan Floating Bar hanya di monitor utama", "Show Floating Bar on primary monitor only");
+            var bCur = CreateActionButton(L.T("Ikuti Kursor", "Follow Cursor"), () => setBarMode("FollowCursor"), false);
+            bCur.ToolTip = L.T("Bar otomatis berpindah mengikuti monitor tempat kursor berada", "Bar moves automatically to the monitor under the cursor");
             Grid.SetColumn(bAll, 0); Grid.SetColumn(bPri, 2); Grid.SetColumn(bCur, 4);
             barMonGrid.Children.Add(bAll); barMonGrid.Children.Add(bPri); barMonGrid.Children.Add(bCur);
             _barMonitorButtons["All"] = bAll;
@@ -1400,14 +1402,14 @@ namespace AuraBar
                     specBarGrid.ColumnDefinitions.Add(new ColumnDefinition());
                     var sc = allScreens[si];
                     string key = "Monitor:" + sc.DeviceName;
-                    var btn = CreateActionButton("Layar " + sc.Index + (sc.IsPrimary ? "*" : ""), () => setBarMode(key), false);
+                    var btn = CreateActionButton(L.T("Layar ", "Display ") + sc.Index + (sc.IsPrimary ? "*" : ""), () => setBarMode(key), false);
                     btn.ToolTip = sc.DisplayLabel;
                     Grid.SetColumn(btn, si * 2);
                     specBarGrid.Children.Add(btn);
                     _barMonitorButtons[key] = btn;
                 }
                 stack.Children.Add(specBarGrid);
-                stack.Children.Add(CreateSwitchRow("\uE7F4", "Filter Jendela per Monitor", cfg.PerMonitorWindowFilter, v =>
+                stack.Children.Add(CreateSwitchRow("\uE7F4", L.T("Filter Jendela per Monitor", "Filter Windows per Monitor"), cfg.PerMonitorWindowFilter, v =>
                 {
                     cfg.PerMonitorWindowFilter = v;
                     ConfigManager.Save(cfg);
@@ -1415,7 +1417,7 @@ namespace AuraBar
                 }));
             }
 
-            stack.Children.Add(FieldLabel("Monitor Wallpaper HUD"));
+            stack.Children.Add(FieldLabel(L.T("Monitor HUD Desktop", "Desktop HUD Monitor")));
             var hudMonGrid = new Grid { Margin = new Thickness(0, 2, 0, 6) };
             hudMonGrid.ColumnDefinitions.Add(new ColumnDefinition());
             hudMonGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
@@ -1427,8 +1429,8 @@ namespace AuraBar
                 onApplySettings();
                 RefreshSelection();
             };
-            var hPri = CreateActionButton("Monitor Utama", () => setHudTarget("Primary"), false);
-            var hFol = CreateActionButton("Ikuti Taskbar", () => setHudTarget("FollowBar"), false);
+            var hPri = CreateActionButton(L.T("Monitor Utama", "Primary Display"), () => setHudTarget("Primary"), false);
+            var hFol = CreateActionButton(L.T("Ikuti Taskbar", "Follow Taskbar"), () => setHudTarget("FollowBar"), false);
             Grid.SetColumn(hPri, 0); Grid.SetColumn(hFol, 2);
             hudMonGrid.Children.Add(hPri); hudMonGrid.Children.Add(hFol);
             _hudMonitorButtons["Primary"] = hPri;
@@ -1444,7 +1446,7 @@ namespace AuraBar
                     specHudGrid.ColumnDefinitions.Add(new ColumnDefinition());
                     var sc = allScreens[si];
                     string key = "Monitor:" + sc.DeviceName;
-                    var btn = CreateActionButton("HUD Layar " + sc.Index, () => setHudTarget(key), false);
+                    var btn = CreateActionButton(L.T("HUD Layar ", "HUD Display ") + sc.Index, () => setHudTarget(key), false);
                     btn.ToolTip = sc.DisplayLabel;
                     Grid.SetColumn(btn, si * 2);
                     specHudGrid.Children.Add(btn);
@@ -1453,7 +1455,7 @@ namespace AuraBar
                 stack.Children.Add(specHudGrid);
             }
 
-            var resetHudBtn = CreateActionButton("Reset Posisi & Skala HUD ke Tengah Layar", () =>
+            var resetHudBtn = CreateActionButton(L.T("Reset Posisi HUD", "Reset HUD Position"), () =>
             {
                 if (_onResetHud != null) _onResetHud();
                 else onApplySettings();
@@ -1461,16 +1463,18 @@ namespace AuraBar
             resetHudBtn.Margin = new Thickness(0, 0, 0, 6);
             stack.Children.Add(resetHudBtn);
 
-            // --- SMART DESKTOP (DASHBOARD KUSTOMISASI) ---
-            stack.Children.Add(SectionHeader("Smart Desktop (Wallpaper HUD)"));
-            stack.Children.Add(CreateSwitchRow("\uE7F4", "Tampilkan HUD Menyatu di Wallpaper", cfg.ShowDesktopWidget, v =>
+            // --- SMART DESKTOP (HUD DESKTOP) ---
+            stack.Children.Add(SectionHeader(L.T("HUD Desktop", "Desktop HUD")));
+            stack.Children.Add(CreateSwitchRow("\uE7F4", L.T("Tampilkan HUD Desktop", "Show Desktop HUD"), cfg.ShowDesktopWidget, v =>
             {
                 cfg.ShowDesktopWidget = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            stack.Children.Add(FieldLabel("Preset Tata Letak Dashboard"));
+            stack.Children.Add(FieldLabel(L.T("Preset Tata Letak", "Layout Preset")));
             var presetGrid = new Grid { Margin = new Thickness(0, 2, 0, 8) };
             string[] pKeys = { "Standard", "Minimal", "Work", "System" };
-            string[] pLbls = { "Lengkap", "Minimalis", "Kerja", "Monitor" };
+            string[] pLbls = L.IsEn
+                ? new[] { "Full", "Minimal", "Work", "Monitor" }
+                : new[] { "Lengkap", "Minimalis", "Kerja", "Monitor" };
             for (int pi = 0; pi < pKeys.Length; pi++)
             {
                 if (pi > 0) presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
@@ -1489,18 +1493,43 @@ namespace AuraBar
             }
             stack.Children.Add(presetGrid);
 
-            stack.Children.Add(CreateSwitchRow("\uE8FD", "Tampilkan Rak Shortcuts Desktop", cfg.ShowHudShortcutsShelf, v =>
+            stack.Children.Add(FieldLabel(L.T("Ukuran HUD", "HUD Size")));
+            var scaleGrid = new Grid { Margin = new Thickness(0, 2, 0, 8) };
+            int[] sVals = { 85, 100, 112 };
+            string[] sLbls = L.IsEn
+                ? new[] { "Small", "Medium", "Large" }
+                : new[] { "Kecil", "Sedang", "Besar" };
+            for (int si = 0; si < sVals.Length; si++)
+            {
+                if (si > 0) scaleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+                scaleGrid.ColumnDefinitions.Add(new ColumnDefinition());
+                int sv = sVals[si];
+                var sBtn = CreateActionButton(sLbls[si], () =>
+                {
+                    cfg.HudScalePercent = sv;
+                    ConfigManager.Save(cfg);
+                    onApplySettings();
+                    RefreshSelection();
+                }, false);
+                sBtn.ToolTip = L.T("Skala ukuran HUD: ", "HUD size scale: ") + sLbls[si] + " (" + sv + "%)";
+                Grid.SetColumn(sBtn, si * 2);
+                scaleGrid.Children.Add(sBtn);
+                _hudScaleButtons[sv] = sBtn;
+            }
+            stack.Children.Add(scaleGrid);
+
+            stack.Children.Add(CreateSwitchRow("\uE8FD", L.T("Rak Pintasan Desktop", "Desktop Shortcuts Shelf"), cfg.ShowHudShortcutsShelf, v =>
             {
                 cfg.ShowHudShortcutsShelf = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE71D", "Tampilkan Control Deck (Sisi Kanan)", cfg.ShowHudDeckRail, v =>
+            stack.Children.Add(CreateSwitchRow("\uE71D", L.T("Panel Aksi Cepat (Kanan)", "Quick Action Rail (Right)"), cfg.ShowHudDeckRail, v =>
             {
                 cfg.ShowHudDeckRail = v; ConfigManager.Save(cfg); onApplySettings();
             }));
 
             // Transparansi HUD tetap berada di tab Tampilan agar bersebelahan dengan tema & wallpaper
-            tabAppearance.Children.Add(SectionHeader("Transparansi Kartu HUD"));
-            tabAppearance.Children.Add(FieldLabel("Kejelasan Gambar di Balik HUD"));
+            tabAppearance.Children.Add(SectionHeader(L.T("Kejelasan Kartu HUD", "HUD Card Clarity")));
+            tabAppearance.Children.Add(FieldLabel(L.T("Preset Ketebalan Kartu", "Card Opacity Preset")));
             var hudClarityGrid = new Grid { Margin = new Thickness(0, 2, 0, 6) };
             hudClarityGrid.ColumnDefinitions.Add(new ColumnDefinition());
             hudClarityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
@@ -1515,12 +1544,12 @@ namespace AuraBar
                 if (onLiveStyleOnly != null) onLiveStyleOnly();
                 RefreshSelection();
             };
-            _hudClearBtn = CreateActionButton("Bening", () => applyHudPreset(22), false);
-            _hudClearBtn.ToolTip = "Pamer gambar wallpaper (22%) — ilustrasi / foto di belakang terlihat sangat jelas";
-            _hudBalBtn = CreateActionButton("Seimbang", () => applyHudPreset(56), false);
-            _hudBalBtn.ToolTip = "Keseimbangan ideal (56%) antara teks dan latar";
+            _hudClearBtn = CreateActionButton(L.T("Bening", "Clear"), () => applyHudPreset(22), false);
+            _hudClearBtn.ToolTip = L.T("Pamer gambar wallpaper (22%)", "Showcase wallpaper clearly (22%)");
+            _hudBalBtn = CreateActionButton(L.T("Seimbang", "Balanced"), () => applyHudPreset(56), false);
+            _hudBalBtn.ToolTip = L.T("Keseimbangan ideal (56%) antara teks dan latar", "Balanced readability and transparency (56%)");
             _hudSolidBtn = CreateActionButton("Solid", () => applyHudPreset(90), false);
-            _hudSolidBtn.ToolTip = "Kartu tegas (90%) untuk fokus baca maksimal";
+            _hudSolidBtn.ToolTip = L.T("Kartu tegas (90%) untuk fokus baca maksimal", "High-contrast solid cards (90%)");
             Grid.SetColumn(_hudClearBtn, 0);
             Grid.SetColumn(_hudBalBtn, 2);
             Grid.SetColumn(_hudSolidBtn, 4);
@@ -1533,7 +1562,7 @@ namespace AuraBar
             _hudOpValTb = UiHelpers.CreateText(cfg.HudOpacityPercent + "%", 11.5, theme.TextPrimary, FontWeights.SemiBold);
             DockPanel.SetDock(_hudOpValTb, Dock.Right);
             hudOpTop.Children.Add(_hudOpValTb);
-            hudOpTop.Children.Add(UiHelpers.CreateText("Transparansi Kartu HUD", 11.5, theme.TextSecondary, FontWeights.SemiBold));
+            hudOpTop.Children.Add(UiHelpers.CreateText(L.T("Ketebalan Kartu HUD", "HUD Card Opacity"), 11.5, theme.TextSecondary, FontWeights.SemiBold));
             _hudOpSlider = new Slider
             {
                 Minimum = 5,
@@ -1557,7 +1586,7 @@ namespace AuraBar
             var hudOpStack = new StackPanel();
             hudOpStack.Children.Add(hudOpTop);
             hudOpStack.Children.Add(_hudOpSlider);
-            var hudOpHint = UiHelpers.CreateText("Makin kecil, gambar wallpaper di belakang makin jelas (atau klik ikon mata di HUD)", 10, theme.TextSecondary);
+            var hudOpHint = UiHelpers.CreateText(L.T("Lebih rendah agar wallpaper di belakang makin terlihat", "Lower to reveal more wallpaper behind cards"), 10, theme.TextSecondary);
             hudOpHint.TextWrapping = TextWrapping.Wrap;
             hudOpHint.Margin = new Thickness(0, 2, 0, 0);
             hudOpStack.Children.Add(hudOpHint);
@@ -1569,50 +1598,82 @@ namespace AuraBar
                 Margin = new Thickness(0, 0, 0, 6),
                 Child = hudOpStack
             });
-            stack.Children.Add(CreateSwitchRow("\uE753", "Cuaca di Wallpaper", cfg.ShowHudWeather, v =>
+            stack.Children.Add(CreateSwitchRow("\uE753", L.T("Cuaca di Beranda", "Weather on Home"), cfg.ShowHudWeather, v =>
             {
                 cfg.ShowHudWeather = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE8D6", "Musik & Focus Timer di Wallpaper", cfg.ShowHudMedia, v =>
+            stack.Children.Add(CreateSwitchRow("\uE8D6", L.T("Kartu Media & Fokus", "Media & Focus Card"), cfg.ShowHudMedia, v =>
             {
                 cfg.ShowHudMedia = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE9D9", "Statistik & Screen Time di Wallpaper", cfg.ShowHudStats, v =>
+            stack.Children.Add(CreateSwitchRow("\uE9D9", L.T("Kartu Statistik & Sistem", "Stats & System Cards"), cfg.ShowHudStats, v =>
             {
-                cfg.ShowHudStats = v; ConfigManager.Save(cfg); onApplySettings();
+                cfg.ShowHudStats = v; ConfigManager.Save(cfg); onApplySettings(); RefreshSelection();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE73A", "Agenda Harian di Wallpaper", cfg.ShowHudAgenda, v =>
+
+            stack.Children.Add(FieldLabel(L.T("Pilih Kartu Statistik di Beranda", "Choose Home Stat Cards")));
+            var statCardsGrid = new Grid { Margin = new Thickness(0, 2, 0, 8) };
+            string[] scKeys = { "cpu", "ram", "net", "disk" };
+            string[] scLbls = L.IsEn
+                ? new[] { "CPU", "RAM", "Network", "Disk" }
+                : new[] { "CPU", "RAM", "Jaringan", "Disk" };
+            for (int ci = 0; ci < scKeys.Length; ci++)
+            {
+                if (ci > 0) statCardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+                statCardsGrid.ColumnDefinitions.Add(new ColumnDefinition());
+                string ck = scKeys[ci];
+                var cBtn = CreateActionButton(scLbls[ci], () =>
+                {
+                    if (ck == "cpu") cfg.ShowHudCpuCard = !cfg.ShowHudCpuCard;
+                    else if (ck == "ram") cfg.ShowHudRamCard = !cfg.ShowHudRamCard;
+                    else if (ck == "net") cfg.ShowHudNetCard = !cfg.ShowHudNetCard;
+                    else if (ck == "disk") cfg.ShowHudStorageCard = !cfg.ShowHudStorageCard;
+                    if ((cfg.ShowHudCpuCard || cfg.ShowHudRamCard || cfg.ShowHudNetCard || cfg.ShowHudStorageCard) && !cfg.ShowHudStats)
+                        cfg.ShowHudStats = true;
+                    ConfigManager.Save(cfg);
+                    onApplySettings();
+                    RefreshSelection();
+                }, false);
+                cBtn.FontSize = 11;
+                cBtn.Padding = new Thickness(6, 5.5, 6, 5.5);
+                Grid.SetColumn(cBtn, ci * 2);
+                statCardsGrid.Children.Add(cBtn);
+                _hudStatCardButtons[ck] = cBtn;
+            }
+            stack.Children.Add(statCardsGrid);
+
+            stack.Children.Add(CreateSwitchRow("\uE73A", L.T("Agenda Harian", "Daily Planner"), cfg.ShowHudAgenda, v =>
             {
                 cfg.ShowHudAgenda = v; ConfigManager.Save(cfg); onApplySettings();
             }));
 
             // --- WIDGET BAR (OPSIONAL) ---
-            stack.Children.Add(SectionHeader("Widget Bar (Opsional)"));
-            stack.Children.Add(CreateSwitchRow("\uE721", "Kolom Smart Search Lebar di Bar", cfg.ShowSearchPill, v =>
+            stack.Children.Add(SectionHeader(L.T("Widget Taskbar (Opsional)", "Taskbar Widgets (Optional)")));
+            stack.Children.Add(CreateSwitchRow("\uE721", L.T("Kolom Pencarian Lebar", "Wide Search Pill"), cfg.ShowSearchPill, v =>
             {
                 cfg.ShowSearchPill = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE7C4", "Ikon Task View (Win+Tab)", cfg.ShowTaskView, v =>
+            stack.Children.Add(CreateSwitchRow("\uE7C4", L.T("Ikon Task View (Win+Tab)", "Task View Icon (Win+Tab)"), cfg.ShowTaskView, v =>
             {
                 cfg.ShowTaskView = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE823", "Detik pada Jam Bar", cfg.ShowClockSeconds, v =>
+            stack.Children.Add(CreateSwitchRow("\uE823", L.T("Detik pada Jam Taskbar", "Show Clock Seconds"), cfg.ShowClockSeconds, v =>
             {
                 cfg.ShowClockSeconds = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE767", "Slider Speakers di Bar", cfg.ShowSpeakers, v =>
+            stack.Children.Add(CreateSwitchRow("\uE767", L.T("Slider Volume di Taskbar", "Inline Volume Slider"), cfg.ShowSpeakers, v =>
             {
                 cfg.ShowSpeakers = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE9D9", "CPU, RAM & Baterai di Bar", cfg.ShowStats, v =>
+            stack.Children.Add(CreateSwitchRow("\uE9D9", L.T("CPU, RAM & Baterai di Bar", "CPU, RAM & Battery Pill"), cfg.ShowStats, v =>
             {
                 cfg.ShowStats = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE753", "Kartu Cuaca di Bar", cfg.ShowWeather, v =>
+            stack.Children.Add(CreateSwitchRow("\uE753", L.T("Kartu Cuaca di Bar", "Weather Card on Bar"), cfg.ShowWeather, v =>
             {
                 cfg.ShowWeather = v; ConfigManager.Save(cfg); onApplySettings();
             }));
-            stack.Children.Add(CreateSwitchRow("\uE8D6", "Kartu Media & Timer di Bar", cfg.ShowMedia, v =>
+            stack.Children.Add(CreateSwitchRow("\uE8D6", L.T("Kartu Media & Timer di Bar", "Media & Timer Card on Bar"), cfg.ShowMedia, v =>
             {
                 cfg.ShowMedia = v; ConfigManager.Save(cfg); onApplySettings();
             }));
@@ -1621,28 +1682,28 @@ namespace AuraBar
             // TAB 3: SISTEM (Pembaruan Aplikasi & Cadangan / Pemulihan Config)
             // =========================================================================
             stack = tabSystem;
-            stack.Children.Add(SectionHeader("Pembaruan Aplikasi"));
+            stack.Children.Add(SectionHeader(L.T("Pembaruan Aplikasi", "App Updates")));
             var cachedUpd = AppUpdater.LatestResult;
             string initUpdText = (cachedUpd != null && cachedUpd.HasUpdate)
-                ? ("✨ Tersedia v" + cachedUpd.LatestVersion + " (terpasang v" + AppUpdater.GetCurrentVersionString() + ")")
-                : ("Versi terpasang: v" + AppUpdater.GetCurrentVersionString() + (AppUpdater.IsInstalledMode() ? " · Terinstal" : " · Portabel"));
+                ? L.T("✨ Tersedia v" + cachedUpd.LatestVersion + " (terpasang v" + AppUpdater.GetCurrentVersionString() + ")", "✨ Available v" + cachedUpd.LatestVersion + " (installed v" + AppUpdater.GetCurrentVersionString() + ")")
+                : (L.T("Versi terpasang: v", "Installed version: v") + AppUpdater.GetCurrentVersionString() + (AppUpdater.IsInstalledMode() ? L.T(" · Terinstal", " · Installed") : L.T(" · Portabel", " · Portable")));
             var updStatusTb = UiHelpers.CreateText(initUpdText, 11, (cachedUpd != null && cachedUpd.HasUpdate) ? theme.Accent : theme.TextSecondary, FontWeights.SemiBold);
             updStatusTb.TextWrapping = TextWrapping.Wrap;
             updStatusTb.Margin = new Thickness(2, 0, 2, 6);
             stack.Children.Add(updStatusTb);
 
-            stack.Children.Add(CreateSwitchRow("\uE895", "Cek Pembaruan Otomatis (GitHub)", cfg.AutoCheckUpdates, v =>
+            stack.Children.Add(CreateSwitchRow("\uE895", L.T("Cek Pembaruan Otomatis (GitHub)", "Auto-Check Updates (GitHub)"), cfg.AutoCheckUpdates, v =>
             {
                 cfg.AutoCheckUpdates = v; ConfigManager.Save(cfg);
             }));
-            stack.Children.Add(CreateSwitchRow("\uE896", "Pasang Update Otomatis di Background", cfg.AutoInstallUpdates, v =>
+            stack.Children.Add(CreateSwitchRow("\uE896", L.T("Pasang Update Otomatis di Background", "Auto-Install Updates in Background"), cfg.AutoInstallUpdates, v =>
             {
                 cfg.AutoInstallUpdates = v; ConfigManager.Save(cfg);
             }));
 
             Button updBtn = null;
             bool updReady = (cachedUpd != null && cachedUpd.HasUpdate);
-            updBtn = CreateActionButton(updReady ? ("⬇ Update ke v" + cachedUpd.LatestVersion) : "Cek Pembaruan Sekarang", async () =>
+            updBtn = CreateActionButton(updReady ? (L.T("⬇ Update ke v", "⬇ Update to v") + cachedUpd.LatestVersion) : L.T("Cek Pembaruan Sekarang", "Check for Updates Now"), async () =>
             {
                 if (AppUpdater.IsUpdating) return;
                 updBtn.IsEnabled = false;
@@ -1650,7 +1711,7 @@ namespace AuraBar
                 if (cur != null && cur.HasUpdate)
                 {
                     SuspendAutoClose = true;
-                    updBtn.Content = "Mengunduh...";
+                    updBtn.Content = L.T("Mengunduh...", "Downloading...");
                     try
                     {
                         var res = await AppUpdater.DownloadAndInstallUpdateAsync(cur, msg =>
@@ -1666,7 +1727,7 @@ namespace AuraBar
                             return;
                         }
                         updStatusTb.Text = res.Message;
-                        updBtn.Content = "Coba Update Lagi";
+                        updBtn.Content = L.T("Coba Update Lagi", "Retry Update");
                         updBtn.IsEnabled = true;
                     }
                     finally
@@ -1676,20 +1737,20 @@ namespace AuraBar
                     return;
                 }
 
-                updBtn.Content = "Mengecek GitHub...";
-                updStatusTb.Text = "Menghubungi GitHub Releases...";
+                updBtn.Content = L.T("Mengecek GitHub...", "Checking GitHub...");
+                updStatusTb.Text = L.T("Menghubungi GitHub Releases...", "Contacting GitHub Releases...");
                 var chk = await AppUpdater.CheckForUpdatesAsync();
                 if (!chk.Success)
                 {
-                    updStatusTb.Text = chk.ErrorMessage ?? "Gagal mengecek pembaruan.";
-                    updBtn.Content = "Cek Pembaruan Sekarang";
+                    updStatusTb.Text = chk.ErrorMessage ?? L.T("Gagal mengecek pembaruan.", "Failed to check updates.");
+                    updBtn.Content = L.T("Cek Pembaruan Sekarang", "Check for Updates Now");
                     updBtn.IsEnabled = true;
                 }
                 else if (chk.HasUpdate)
                 {
-                    updStatusTb.Text = "✨ Versi baru v" + chk.LatestVersion + " tersedia! Klik tombol di bawah untuk update.";
+                    updStatusTb.Text = L.T("✨ Versi baru v" + chk.LatestVersion + " tersedia! Klik tombol di bawah untuk update.", "✨ New version v" + chk.LatestVersion + " is available! Click below to update.");
                     updStatusTb.Foreground = Theme.Accent;
-                    updBtn.Content = "⬇ Update ke v" + chk.LatestVersion;
+                    updBtn.Content = L.T("⬇ Update ke v", "⬇ Update to v") + chk.LatestVersion;
                     updBtn.Background = Theme.Accent;
                     updBtn.Foreground = Brushes.White;
                     updBtn.IsEnabled = true;
@@ -1697,8 +1758,8 @@ namespace AuraBar
                 }
                 else
                 {
-                    updStatusTb.Text = "✓ ZarkaShell sudah versi terbaru (v" + chk.CurrentVersion + ").";
-                    updBtn.Content = "Cek Pembaruan Sekarang";
+                    updStatusTb.Text = L.T("✓ ZarkaShell sudah versi terbaru (v", "✓ ZarkaShell is up to date (v") + chk.CurrentVersion + ").";
+                    updBtn.Content = L.T("Cek Pembaruan Sekarang", "Check for Updates Now");
                     updBtn.IsEnabled = true;
                     if (_onUpdateStatusChanged != null) _onUpdateStatusChanged();
                 }
@@ -1707,28 +1768,28 @@ namespace AuraBar
             stack.Children.Add(updBtn);
 
             // --- CADANGAN KONFIGURASI ---
-            stack.Children.Add(SectionHeader("Cadangan Konfigurasi"));
+            stack.Children.Add(SectionHeader(L.T("Cadangan Konfigurasi", "Configuration Backup")));
             var backupGrid = new Grid { Margin = new Thickness(0, 2, 0, 8) };
             backupGrid.ColumnDefinitions.Add(new ColumnDefinition());
             backupGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             backupGrid.ColumnDefinitions.Add(new ColumnDefinition());
 
             Button exportBtn = null;
-            exportBtn = CreateActionButton("Ekspor (.json)", () =>
+            exportBtn = CreateActionButton(L.T("Ekspor (.json)", "Export (.json)"), () =>
             {
                 SuspendAutoClose = true;
                 try
                 {
                     var dlg = new SaveFileDialog
                     {
-                        Title = "Simpan Cadangan Konfigurasi ZarkaShell",
+                        Title = L.T("Simpan Cadangan Konfigurasi ZarkaShell", "Save ZarkaShell Config Backup"),
                         Filter = "JSON Config (*.json)|*.json",
                         FileName = "ZarkaShell-Backup-" + DateTime.Now.ToString("yyyy-MM-dd") + ".json"
                     };
                     if (dlg.ShowDialog() == true)
                     {
                         bool ok = ConfigManager.ExportToFile(cfg, dlg.FileName);
-                        exportBtn.Content = ok ? "✓ Diekspor!" : "Gagal Ekspor";
+                        exportBtn.Content = ok ? L.T("✓ Diekspor!", "✓ Exported!") : L.T("Gagal Ekspor", "Export Failed");
                     }
                 }
                 finally
@@ -1738,27 +1799,27 @@ namespace AuraBar
                 }
             });
             Button importBtn = null;
-            importBtn = CreateActionButton("Impor (.json)", () =>
+            importBtn = CreateActionButton(L.T("Impor (.json)", "Import (.json)"), () =>
             {
                 SuspendAutoClose = true;
                 try
                 {
                     var dlg = new OpenFileDialog
                     {
-                        Title = "Pulihkan Cadangan Konfigurasi ZarkaShell",
+                        Title = L.T("Pulihkan Cadangan Konfigurasi ZarkaShell", "Restore ZarkaShell Config Backup"),
                         Filter = "JSON Config (*.json)|*.json"
                     };
                     if (dlg.ShowDialog() == true)
                     {
                         if (ConfigManager.ImportFromFile(dlg.FileName, cfg))
                         {
-                            importBtn.Content = "✓ Dipulihkan!";
+                            importBtn.Content = L.T("✓ Dipulihkan!", "✓ Restored!");
                             onApplySettings();
                             RefreshSelection();
                         }
                         else
                         {
-                            importBtn.Content = "File Tidak Valid";
+                            importBtn.Content = L.T("File Tidak Valid", "Invalid File");
                         }
                     }
                 }
@@ -1787,12 +1848,12 @@ namespace AuraBar
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             footer.ColumnDefinitions.Add(new ColumnDefinition());
 
-            var pinBtn = CreateActionButton("+ Pin Aplikasi", () =>
+            var pinBtn = CreateActionButton(L.T("+ Sematkan Aplikasi", "+ Pin App"), () =>
             {
                 SuspendAutoClose = true;
                 try
                 {
-                    var dlg = new OpenFileDialog { Title = "Pilih Aplikasi (.exe) untuk di-Pin", Filter = "Aplikasi (*.exe)|*.exe" };
+                    var dlg = new OpenFileDialog { Title = L.T("Pilih Aplikasi (.exe) untuk Disematkan", "Choose App (.exe) to Pin"), Filter = L.T("Aplikasi (*.exe)|*.exe", "Apps (*.exe)|*.exe") };
                     if (dlg.ShowDialog() == true)
                     {
                         string name = System.IO.Path.GetFileNameWithoutExtension(dlg.FileName);
@@ -1807,7 +1868,7 @@ namespace AuraBar
                     Activate();
                 }
             });
-            var exitBtn = CreateActionButton("Keluar ZarkaShell", () =>
+            var exitBtn = CreateActionButton(L.T("Keluar ZarkaShell", "Exit ZarkaShell"), () =>
             {
                 Close();
                 if (onExit != null) onExit();
@@ -1837,8 +1898,8 @@ namespace AuraBar
             RootBorder.Background = Theme.FlyoutTint;
             RootBorder.BorderBrush = Theme.BorderStroke;
 
-            // If Dark <-> Light polarity flipped, rebuild body in-place preserving scroll so ALL text/switches stay 100% readable!
-            if (Theme.IsDark != _builtIsDark)
+            // If Dark <-> Light polarity or Language flipped, rebuild body in-place preserving scroll so ALL text updates live!
+            if (Theme.IsDark != _builtIsDark || L.CurrentLang != _builtLang)
             {
                 double curOffset = _scroller != null ? _scroller.VerticalOffset : 0;
                 BuildContent(curOffset);
@@ -1897,6 +1958,29 @@ namespace AuraBar
                 kv.Value.Background = active ? Theme.Accent : Theme.PillBg;
                 kv.Value.Foreground = active ? Brushes.White : Theme.TextPrimary;
             }
+            int activeScale = _cfg.HudScalePercent <= 92 ? 85 : (_cfg.HudScalePercent >= 106 ? 112 : 100);
+            foreach (var kv in _hudScaleButtons)
+            {
+                bool active = (kv.Key == activeScale);
+                kv.Value.Background = active ? Theme.Accent : Theme.PillBg;
+                kv.Value.Foreground = active ? Brushes.White : Theme.TextPrimary;
+            }
+            foreach (var kv in _hudStatCardButtons)
+            {
+                bool active = _cfg.ShowHudStats && (
+                    (kv.Key == "cpu" && _cfg.ShowHudCpuCard) ||
+                    (kv.Key == "ram" && _cfg.ShowHudRamCard) ||
+                    (kv.Key == "net" && _cfg.ShowHudNetCard) ||
+                    (kv.Key == "disk" && _cfg.ShowHudStorageCard));
+                kv.Value.Background = active ? Theme.Accent : Theme.PillBg;
+                kv.Value.Foreground = active ? Brushes.White : Theme.TextPrimary;
+            }
+            foreach (var kv in _langButtons)
+            {
+                bool active = string.Equals(kv.Key, L.CurrentLang, StringComparison.OrdinalIgnoreCase);
+                kv.Value.Background = active ? Theme.Accent : Theme.PillBg;
+                kv.Value.Foreground = active ? Brushes.White : Theme.TextPrimary;
+            }
             UpdateTabStripVisuals();
 
             if (_hudOpSlider != null)
@@ -1929,6 +2013,12 @@ namespace AuraBar
                 }
             }
             if (_scroller != null) _scroller.ScrollToVerticalOffset(0);
+            foreach (var kv in _langButtons)
+            {
+                bool active = string.Equals(kv.Key, L.CurrentLang, StringComparison.OrdinalIgnoreCase);
+                kv.Value.Background = active ? Theme.Accent : Theme.PillBg;
+                kv.Value.Foreground = active ? Brushes.White : Theme.TextPrimary;
+            }
             UpdateTabStripVisuals();
         }
 
@@ -2023,8 +2113,8 @@ namespace AuraBar
                     Padding = new Thickness(8, 7, 8, 7),
                     Cursor = Cursors.Hand,
                     ToolTip = isArtworkGrid
-                        ? ("Pasang ilustrasi " + preset.Name + " + otomatis HUD bening (" + preset.HudOpacityPercent + "%) agar gambar terlihat jelas!")
-                        : ("Terapkan wallpaper " + preset.Name + " ke semua Virtual Desktop + Lock Screen + tema bar"),
+                        ? L.Format("Pasang ilustrasi {0} + otomatis HUD bening ({1}%) agar gambar terlihat jelas!", "Apply {0} artwork + clear HUD ({1}%) so the background stays crisp!", preset.Name, preset.HudOpacityPercent)
+                        : L.Format("Terapkan wallpaper {0} ke semua Virtual Desktop + Lock Screen + tema bar", "Apply {0} wallpaper to all Virtual Desktops + Lock Screen + bar theme", preset.Name),
                     Child = row
                 };
                 cardBtn.MouseEnter += (s, e) => { cardBtn.Background = Theme.PillHoverBg; cardBtn.BorderBrush = Theme.Accent; };
@@ -2147,8 +2237,8 @@ namespace AuraBar
             hdr.Children.Add(iconBadge);
 
             var hdrText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            hdrText.Children.Add(UiHelpers.CreateText("Pembaruan ZarkaShell Tersedia!", 13.5, theme.TextPrimary, FontWeights.Bold));
-            string modeLabel = AppUpdater.IsInstalledMode() ? "Mode Terinstal" : "Mode Portabel";
+            hdrText.Children.Add(UiHelpers.CreateText(L.T("Pembaruan ZarkaShell Tersedia!", "ZarkaShell Update Available!"), 13.5, theme.TextPrimary, FontWeights.Bold));
+            string modeLabel = AppUpdater.IsInstalledMode() ? L.T("Mode Terinstal", "Installed Mode") : L.T("Mode Portabel", "Portable Mode");
             string verLine = string.Format("v{0}  →  v{1}  ·  {2}", info.CurrentVersion, info.LatestVersion, modeLabel);
             var verTb = UiHelpers.CreateText(verLine, 11.2, theme.Accent, FontWeights.SemiBold);
             verTb.Margin = new Thickness(0, 2, 0, 0);
@@ -2182,7 +2272,7 @@ namespace AuraBar
             root.Children.Add(notesCard);
 
             // Live status & SHA-256 verification badge
-            var statusTb = UiHelpers.CreateText("🔒 Dilindungi verifikasi SHA-256 otomatis sebelum pemasangan.", 10.5, theme.TextSecondary);
+            var statusTb = UiHelpers.CreateText(L.T("🔒 Dilindungi verifikasi SHA-256 otomatis sebelum pemasangan.", "🔒 Protected by automatic SHA-256 verification before install."), 10.5, theme.TextSecondary);
             statusTb.TextWrapping = TextWrapping.Wrap;
             statusTb.Margin = new Thickness(2, 0, 2, 8);
             root.Children.Add(statusTb);
@@ -2211,14 +2301,14 @@ namespace AuraBar
 
             // Primary 1-Click Update button
             Button installBtn = null;
-            installBtn = CreateActionButton("⬇ Update Sekarang ke v" + info.LatestVersion, async () =>
+            installBtn = CreateActionButton(L.T("⬇ Update Sekarang ke v", "⬇ Update Now to v") + info.LatestVersion, async () =>
             {
                 if (AppUpdater.IsUpdating) return;
                 SuspendAutoClose = true;
                 installBtn.IsEnabled = false;
-                installBtn.Content = "Menyiapkan pembaruan...";
+                installBtn.Content = L.T("Menyiapkan pembaruan...", "Preparing update...");
                 statusTb.Foreground = theme.Accent;
-                statusTb.Text = "Menghubungi GitHub Releases...";
+                statusTb.Text = L.T("Menghubungi GitHub Releases...", "Contacting GitHub Releases...");
                 progressTrack.Visibility = Visibility.Visible;
                 var anim = new DoubleAnimation(-90, 320, TimeSpan.FromSeconds(1.1))
                 {
@@ -2248,8 +2338,8 @@ namespace AuraBar
                 }
 
                 statusTb.Foreground = AuraTheme.BrushFromHex("#F87171");
-                statusTb.Text = "⚠ " + (res.Message ?? "Gagal memasang pembaruan.");
-                installBtn.Content = "Coba Update Lagi";
+                statusTb.Text = "⚠ " + (res.Message ?? L.T("Gagal memasang pembaruan.", "Failed to install update."));
+                installBtn.Content = L.T("Coba Update Lagi", "Retry Update");
                 installBtn.IsEnabled = true;
                 SuspendAutoClose = false;
             }, true);
@@ -2264,7 +2354,7 @@ namespace AuraBar
             secGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7) });
             secGrid.ColumnDefinitions.Add(new ColumnDefinition());
 
-            var ghBtn = CreateActionButton("Lihat di GitHub", () =>
+            var ghBtn = CreateActionButton(L.T("Lihat di GitHub", "View on GitHub"), () =>
             {
                 try
                 {
@@ -2277,7 +2367,7 @@ namespace AuraBar
             Grid.SetColumn(ghBtn, 0);
             secGrid.Children.Add(ghBtn);
 
-            var laterBtn = CreateActionButton("Nanti Saja", () =>
+            var laterBtn = CreateActionButton(L.T("Nanti Saja", "Later"), () =>
             {
                 SuspendAutoClose = false;
                 try { Close(); } catch { }
@@ -2292,7 +2382,9 @@ namespace AuraBar
         private static string FormatReleaseNotes(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw))
-                return "• Peningkatan stabilitas, performa, dan fitur terbaru ZarkaShell.\n• Klik tombol di bawah untuk memperbarui otomatis tanpa kehilangan pengaturan.";
+                return L.T(
+                    "• Peningkatan stabilitas, performa, dan fitur terbaru ZarkaShell.\n• Klik tombol di bawah untuk memperbarui otomatis tanpa kehilangan pengaturan.",
+                    "• Stability, performance, and feature improvements for ZarkaShell.\n• Click below to update automatically without losing your settings.");
 
             var lines = raw.Replace("\r\n", "\n").Split('\n');
             var clean = new List<string>();

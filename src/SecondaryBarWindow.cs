@@ -51,6 +51,11 @@ namespace AuraBar
         private StackPanel _centerDockHost;
         private StackPanel _dockAppsPanel;
         private readonly List<DockIconSlot> _dockSlots = new List<DockIconSlot>();
+        private int _dragPinnedIndex = -1;
+        private int _dragTargetIndex = -1;
+        private double _dragStartX;
+        private bool _isDraggingPinned;
+        private DockIconSlot _dragSlot;
         private DockIconSlot _startSlot;
         private DockIconSlot _taskViewSlot;
         private bool _waveAnimating;
@@ -63,6 +68,10 @@ namespace AuraBar
         private TextBlock _clockMainText;
         private TextBlock _clockSecText;
         private TextBlock _clockDateText;
+        private readonly CultureInfo _idCulture = CultureInfo.GetCultureInfo("id-ID");
+        private string _lastClockMain = "";
+        private string _lastClockSec = "";
+        private string _lastClockDate = "";
 
         private double _relLeftDip;
         private double _relTopDip;
@@ -438,7 +447,7 @@ namespace AuraBar
             {
                 if (_onOpenSearch != null) _onOpenSearch(this, GetAnchorX(compactSearch) + 110);
             });
-            AttachSimpleHoverPreview(compactSearch, "Smart Search & Perintah", "Alt+Space", new List<string> { "Cari aplikasi, file, kalkulator, perintah cepat" });
+            AttachSimpleHoverPreview(compactSearch, L.T("Pencarian Cepat", "Quick Search"), "Alt+Space", new List<string> { L.T("Cari aplikasi, file, kalkulator, perintah", "Search apps, files, calculator, commands") });
             toggleGroup.Children.Add(compactSearch);
 
             Border volBtn = null;
@@ -446,7 +455,7 @@ namespace AuraBar
             {
                 if (_onOpenVolumeMixer != null) _onOpenVolumeMixer(this, GetAnchorX(volBtn));
             });
-            AttachSimpleHoverPreview(volBtn, "Volume Mixer", "Klik", new List<string> { "Atur volume master & per aplikasi" });
+            AttachSimpleHoverPreview(volBtn, L.T("Mixer Volume", "Volume Mixer"), L.T("Klik", "Click"), new List<string> { L.T("Atur volume master & per aplikasi", "Adjust master & per-app volume") });
             toggleGroup.Children.Add(volBtn);
 
             var toggleCapsule = new Border
@@ -491,28 +500,26 @@ namespace AuraBar
             _centerDockHost.MouseMove += OnDockWaveMouseMove;
             _centerDockHost.MouseLeave += OnDockWaveMouseLeave;
 
-            var startGrid = new Grid { Width = 15, Height = 15 };
-            startGrid.RowDefinitions.Add(new RowDefinition());
-            startGrid.RowDefinitions.Add(new RowDefinition());
+            var startGrid = new Grid { Width = 17, Height = 17 };
             startGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            startGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
             startGrid.ColumnDefinitions.Add(new ColumnDefinition());
-            string[] startHex = { "#60A5FA", "#38BDF8", "#3B82F6", "#2563EB" };
-            for (int r = 0; r < 2; r++)
+            startGrid.RowDefinitions.Add(new RowDefinition());
+            startGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(2) });
+            startGrid.RowDefinitions.Add(new RowDefinition());
+            var startTileColors = new[] { "#F8FAFC", "#E2E8F0", "#CBD5E1", "#94A3B8" };
+            for (int i = 0; i < 4; i++)
             {
-                for (int c = 0; c < 2; c++)
+                var sq = new Border
                 {
-                    var sq = new Border
-                    {
-                        Background = AuraTheme.BrushFromHex(startHex[r * 2 + c]),
-                        CornerRadius = new CornerRadius(1.5),
-                        Margin = new Thickness(0.8)
-                    };
-                    Grid.SetRow(sq, r);
-                    Grid.SetColumn(sq, c);
-                    startGrid.Children.Add(sq);
-                }
+                    Background = _theme.IsDark ? AuraTheme.BrushFromHex(startTileColors[i]) : AuraTheme.BrushFromHex("#1E293B"),
+                    CornerRadius = new CornerRadius(1.5)
+                };
+                Grid.SetRow(sq, (i / 2) * 2);
+                Grid.SetColumn(sq, (i % 2) * 2);
+                startGrid.Children.Add(sq);
             }
-            _startSlot = CreateWaveIconSlot(startGrid, "Start Menu", "Win", new List<string> { "Klik Kiri: Start Menu · Klik Kanan: Menu Power" }, false, false,
+            _startSlot = CreateWaveIconSlot(startGrid, L.T("Menu Start", "Start Menu"), "Win", new List<string> { L.T("Klik: buka Start · Klik kanan: menu sistem", "Click: open Start · Right-click: system menu") }, false, false,
                 NativeMethods.OpenStartMenu,
                 () => { if (_onOpenPower != null) _onOpenPower(this, GetAnchorX(_startSlot.Wrapper)); });
             _centerDockHost.Children.Add(_startSlot.Wrapper);
@@ -548,17 +555,20 @@ namespace AuraBar
                 VerticalAlignment = VerticalAlignment.Center
             };
 
-            var clockStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var timeRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            _clockMainText = UiHelpers.CreateText("12:00", 12.8, _theme.TextPrimary, FontWeights.Bold);
-            _clockSecText = UiHelpers.CreateText(":00", 10, _theme.Accent, FontWeights.SemiBold);
+            _lastClockMain = ""; _lastClockSec = ""; _lastClockDate = "";
+            double dockScale = Math.Max(0.82, Math.Min(1.08, dockH / 44.0));
+            var clockStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            var timeRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            _clockMainText = UiHelpers.CreateText("12:00", Math.Round(13.0 * dockScale, 1), _theme.TextPrimary, FontWeights.Bold);
+            _clockSecText = UiHelpers.CreateText(":00", Math.Round(9.5 * dockScale, 1), _theme.TextSecondary, FontWeights.Medium);
             _clockSecText.VerticalAlignment = VerticalAlignment.Bottom;
             _clockSecText.Margin = new Thickness(1, 0, 0, 1.5);
             _clockSecText.Visibility = _cfg.ShowClockSeconds ? Visibility.Visible : Visibility.Collapsed;
             timeRow.Children.Add(_clockMainText);
             timeRow.Children.Add(_clockSecText);
-            _clockDateText = UiHelpers.CreateText("Rab 01 Jan", 9.6, _theme.TextSecondary);
-            _clockDateText.HorizontalAlignment = HorizontalAlignment.Right;
+            _clockDateText = UiHelpers.CreateText("Rab 01 Jan", Math.Round(9.5 * dockScale, 1), _theme.TextSecondary);
+            _clockDateText.HorizontalAlignment = HorizontalAlignment.Center;
+            _clockDateText.Margin = new Thickness(0, -1, 0, 0);
             clockStack.Children.Add(timeRow);
             clockStack.Children.Add(_clockDateText);
 
@@ -606,7 +616,7 @@ namespace AuraBar
                 e.Handled = true;
                 if (_onOpenSettings != null) _onOpenSettings(this, GetAnchorX(gearBtn));
             };
-            AttachSimpleHoverPreview(gearBtn, "Pengaturan & Tema", "Klik", new List<string> { "Atur monitor, tema, wallpaper, widget" });
+            AttachSimpleHoverPreview(gearBtn, L.T("Pengaturan", "Settings"), "ZarkaShell", new List<string> { L.T("Atur monitor, tema, wallpaper, bahasa", "Configure monitors, theme, wallpaper, language") });
             rightPanel.Children.Add(gearBtn);
 
             var deskSliver = new Border
@@ -622,7 +632,7 @@ namespace AuraBar
             deskSliver.MouseEnter += (s, e) => deskSliver.Background = _theme.Accent;
             deskSliver.MouseLeave += (s, e) => deskSliver.Background = _theme.Separator;
             deskSliver.MouseLeftButtonUp += (s, e) => { e.Handled = true; NativeMethods.ToggleShowDesktop(); };
-            AttachSimpleHoverPreview(deskSliver, "Tampilkan Desktop", "Win+D", new List<string> { "Klik untuk sembunyikan/tampilkan jendela" });
+            AttachSimpleHoverPreview(deskSliver, L.T("Tampilkan Desktop", "Show Desktop"), "Win+D", new List<string> { L.T("Klik untuk sembunyikan/tampilkan jendela", "Click to hide or restore windows") });
             rightPanel.Children.Add(deskSliver);
 
             Grid.SetColumn(rightPanel, 2);
@@ -769,12 +779,14 @@ namespace AuraBar
                 });
             }
 
+            var dragShift = new TranslateTransform(0, 0);
             var wrapper = new Border
             {
                 Background = AuraTheme.BrushFromHex("#01000000"),
                 Margin = new Thickness(1.5, 0, 1.5, 0),
                 VerticalAlignment = VerticalAlignment.Stretch,
                 Cursor = Cursors.Hand,
+                RenderTransform = dragShift,
                 Child = grid
             };
 
@@ -783,6 +795,7 @@ namespace AuraBar
                 Wrapper = wrapper,
                 Scale = scale,
                 Translate = translate,
+                DragShift = dragShift,
                 PreviewTitle = title,
                 PreviewBadge = badge,
                 PreviewLines = lines,
@@ -793,7 +806,7 @@ namespace AuraBar
 
             wrapper.MouseEnter += (s, e) =>
             {
-                if (_hasActiveFlyout != null && _hasActiveFlyout()) return;
+                if ((_hasActiveFlyout != null && _hasActiveFlyout()) || _isDraggingPinned) return;
                 bool alreadyShowing = (_hoverPreview != null && _hoverPreview.IsVisible) || (_livePreview != null && _livePreview.IsVisible);
                 ScheduleHoverPreview(() =>
                 {
@@ -898,13 +911,119 @@ namespace AuraBar
 
         private void OnDockWaveMouseMove(object sender, MouseEventArgs e)
         {
-            if (_centerDockHost == null) return;
+            if (_centerDockHost == null || _isDraggingPinned) return;
             double mouseX = e.GetPosition(_centerDockHost).X;
             bool atBottom = (_cfg.Position == "Bottom");
             UpdateSlotWaveTarget(_startSlot, mouseX, atBottom);
             UpdateSlotWaveTarget(_taskViewSlot, mouseX, atBottom);
             for (int i = 0; i < _dockSlots.Count; i++) UpdateSlotWaveTarget(_dockSlots[i], mouseX, atBottom);
             EnsureWaveSpringRunning();
+        }
+
+        private void EndPinnedDragVisuals()
+        {
+            if (_dragSlot != null && _dragSlot.Wrapper != null)
+            {
+                if (_dragSlot.Wrapper.IsMouseCaptured) _dragSlot.Wrapper.ReleaseMouseCapture();
+                _dragSlot.Wrapper.Opacity = 1.0;
+                Panel.SetZIndex(_dragSlot.Wrapper, 0);
+            }
+            for (int i = 0; i < _dockSlots.Count; i++)
+            {
+                if (_dockSlots[i].DragShift != null)
+                {
+                    _dockSlots[i].DragShift.BeginAnimation(TranslateTransform.XProperty, null);
+                    _dockSlots[i].DragShift.X = 0;
+                }
+            }
+            _dragPinnedIndex = -1;
+            _dragTargetIndex = -1;
+            _isDraggingPinned = false;
+            _dragSlot = null;
+        }
+
+        private void AttachPinnedDragReorder(DockIconSlot slot, int pinnedIdx)
+        {
+            slot.PinnedIndex = pinnedIdx;
+            var w = slot.Wrapper;
+            w.PreviewMouseLeftButtonDown += (s, e) =>
+            {
+                if (_dockAppsPanel == null) return;
+                _dragPinnedIndex = pinnedIdx;
+                _dragTargetIndex = pinnedIdx;
+                _dragSlot = slot;
+                _isDraggingPinned = false;
+                _dragStartX = e.GetPosition(_dockAppsPanel).X;
+            };
+            w.PreviewMouseMove += (s, e) =>
+            {
+                if (_dragSlot != slot || _dragPinnedIndex < 0 || e.LeftButton != MouseButtonState.Pressed || _dockAppsPanel == null) return;
+                double curX = e.GetPosition(_dockAppsPanel).X;
+                double dx = curX - _dragStartX;
+                if (!_isDraggingPinned && Math.Abs(dx) >= 7.0)
+                {
+                    _isDraggingPinned = true;
+                    CancelPendingPreview();
+                    _hoverPreview.HidePreview();
+                    if (_livePreview != null) _livePreview.HideImmediate();
+                    w.CaptureMouse();
+                    w.Opacity = 0.78;
+                    Panel.SetZIndex(w, 40);
+                }
+                if (_isDraggingPinned)
+                {
+                    if (slot.DragShift != null) slot.DragShift.X = dx;
+                    var pinnedSlots = _dockSlots.Where(x => x.PinnedIndex >= 0).ToList();
+                    double step = Math.Max(30.0, w.ActualWidth + 3.0);
+                    int delta = (int)Math.Round(dx / step);
+                    int target = Math.Max(0, Math.Min(pinnedSlots.Count - 1, _dragPinnedIndex + delta));
+                    if (target != _dragTargetIndex)
+                    {
+                        _dragTargetIndex = target;
+                        var dur = TimeSpan.FromMilliseconds(110);
+                        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                        for (int i = 0; i < pinnedSlots.Count; i++)
+                        {
+                            var ps = pinnedSlots[i];
+                            if (ps == slot || ps.DragShift == null) continue;
+                            double shift = 0;
+                            if (target > _dragPinnedIndex && ps.PinnedIndex > _dragPinnedIndex && ps.PinnedIndex <= target) shift = -step;
+                            else if (target < _dragPinnedIndex && ps.PinnedIndex >= target && ps.PinnedIndex < _dragPinnedIndex) shift = step;
+                            ps.DragShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(shift, dur) { EasingFunction = ease });
+                        }
+                    }
+                }
+            };
+            w.PreviewMouseLeftButtonUp += (s, e) =>
+            {
+                if (_dragSlot != slot) return;
+                if (_isDraggingPinned)
+                {
+                    e.Handled = true;
+                    int from = _dragPinnedIndex;
+                    int to = _dragTargetIndex;
+                    EndPinnedDragVisuals();
+                    if (from >= 0 && to >= 0 && from != to && _cfg.PinnedApps != null && from < _cfg.PinnedApps.Count && to < _cfg.PinnedApps.Count)
+                    {
+                        var moved = _cfg.PinnedApps[from];
+                        _cfg.PinnedApps.RemoveAt(from);
+                        _cfg.PinnedApps.Insert(to, moved);
+                        ConfigManager.Save(_cfg);
+                        if (_onRefreshAllBars != null) _onRefreshAllBars();
+                        if (_onShowToast != null) _onShowToast(L.T("Urutan Dock diperbarui", "Dock order updated"));
+                    }
+                }
+                else
+                {
+                    _dragPinnedIndex = -1;
+                    _dragTargetIndex = -1;
+                    _dragSlot = null;
+                }
+            };
+            w.LostMouseCapture += (s, e) =>
+            {
+                if (_dragSlot == slot && _isDraggingPinned) EndPinnedDragVisuals();
+            };
         }
 
         private void OnDockWaveMouseLeave(object sender, MouseEventArgs e)
@@ -927,14 +1046,21 @@ namespace AuraBar
         {
             if (_clockMainText == null) return;
             var now = DateTime.Now;
-            _clockMainText.Text = now.ToString("HH:mm");
+            string mainStr = now.ToString("HH:mm");
+            string secStr = _cfg.ShowClockSeconds ? now.ToString(":ss") : "";
+            string dateStr = now.ToString("ddd dd MMM", L.Culture);
+            if (mainStr != _lastClockMain) { _lastClockMain = mainStr; _clockMainText.Text = mainStr; }
             if (_clockSecText != null)
             {
-                _clockSecText.Text = now.ToString(":ss");
-                _clockSecText.Visibility = _cfg.ShowClockSeconds ? Visibility.Visible : Visibility.Collapsed;
+                if (secStr != _lastClockSec) { _lastClockSec = secStr; _clockSecText.Text = secStr; }
+                var vis = _cfg.ShowClockSeconds ? Visibility.Visible : Visibility.Collapsed;
+                if (_clockSecText.Visibility != vis) _clockSecText.Visibility = vis;
             }
-            if (_clockDateText != null)
-                _clockDateText.Text = now.ToString("ddd, dd MMM", new CultureInfo("id-ID"));
+            if (_clockDateText != null && dateStr != _lastClockDate)
+            {
+                _lastClockDate = dateStr;
+                _clockDateText.Text = dateStr;
+            }
         }
 
         public void SyncFastTick(bool hasActiveFlyout)
@@ -1075,10 +1201,10 @@ namespace AuraBar
                         ((TextBlock)iconEl).HorizontalAlignment = HorizontalAlignment.Center;
                     }
 
-                    string badge = isActive ? "Aktif" : (isRunning ? matchingWins.Count + " Jendela" : "Pinned");
+                    string badge = isActive ? L.T("Aktif", "Active") : (isRunning ? matchingWins.Count + L.T(" Jendela", " Windows") : L.T("Disematkan", "Pinned"));
                     var previewLines = isRunning
                         ? matchingWins.Select(m => "• " + m.Title).Take(3).ToList()
-                        : new List<string> { "Klik: Buka · Klik Kanan: Atur Urutan / Unpin" };
+                        : new List<string> { L.T("Klik: buka · Seret: ubah urutan · Kanan: opsi", "Click: open · Drag: reorder · Right: options") };
 
                     IntPtr previewHwnd = isRunning ? (matchingWins.FirstOrDefault(w => w.IsActive) ?? matchingWins[0]).Handle : IntPtr.Zero;
                     string previewHeader = isRunning ? (matchingWins.FirstOrDefault(w => w.IsActive) ?? matchingWins[0]).Title : appNameSafe;
@@ -1124,7 +1250,7 @@ namespace AuraBar
                             menu.Add(new GlassMenuItem
                             {
                                 Glyph = "\uE8A7",
-                                Label = "Buka Jendela Baru",
+                                Label = L.T("Buka Jendela Baru", "New Window"),
                                 OnClick = () => { try { Process.Start(new ProcessStartInfo(appCopy.Path, appCopy.Args ?? "") { UseShellExecute = true }); } catch { } }
                             });
                             if (indexCopy > 0)
@@ -1132,7 +1258,7 @@ namespace AuraBar
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE76B",
-                                    Label = "Geser ke Kiri",
+                                    Label = L.T("Geser ke Kiri", "Move Left"),
                                     OnClick = () =>
                                     {
                                         var tmp = _cfg.PinnedApps[indexCopy - 1];
@@ -1148,7 +1274,7 @@ namespace AuraBar
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE76C",
-                                    Label = "Geser ke Kanan",
+                                    Label = L.T("Geser ke Kanan", "Move Right"),
                                     OnClick = () =>
                                     {
                                         var tmp = _cfg.PinnedApps[indexCopy + 1];
@@ -1165,25 +1291,25 @@ namespace AuraBar
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE90C",
-                                    Label = "Tempel Kiri (50%)",
+                                    Label = L.T("Bagi Kiri (50%)", "Snap Left (50%)"),
                                     OnClick = () => NativeMethods.SnapWindow(snapTarget.Handle, "Left", _cfg)
                                 });
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE90D",
-                                    Label = "Tempel Kanan (50%)",
+                                    Label = L.T("Bagi Kanan (50%)", "Snap Right (50%)"),
                                     OnClick = () => NativeMethods.SnapWindow(snapTarget.Handle, "Right", _cfg)
                                 });
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE740",
-                                    Label = "Tengah Fokus (80%)",
+                                    Label = L.T("Pusatkan Jendela", "Center Window"),
                                     OnClick = () => NativeMethods.SnapWindow(snapTarget.Handle, "Center", _cfg)
                                 });
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE8BB",
-                                    Label = "Tutup Aplikasi",
+                                    Label = L.T("Tutup Aplikasi", "Close App"),
                                     IsDanger = true,
                                     OnClick = () => { foreach (var mw in matchingWins) NativeMethods.PostMessage(mw.Handle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero); }
                                 });
@@ -1191,14 +1317,14 @@ namespace AuraBar
                             menu.Add(new GlassMenuItem
                             {
                                 Glyph = "\uE77A",
-                                Label = "Unpin dari Dock",
+                                Label = L.T("Lepas dari Dock", "Unpin from Dock"),
                                 IsDanger = true,
                                 OnClick = () =>
                                 {
                                     _cfg.PinnedApps.Remove(appCopy);
                                     ConfigManager.Save(_cfg);
                                     if (_onRefreshAllBars != null) _onRefreshAllBars();
-                                    if (_onShowToast != null) _onShowToast("✓ Unpin: " + appCopy.Name);
+                                    if (_onShowToast != null) _onShowToast(L.T("Dilepas dari Dock: ", "Unpinned from Dock: ") + appCopy.Name);
                                 }
                             });
                             if (_onOpenFlyout != null) _onOpenFlyout(this, new DarkGlassMenuFlyout(_theme, appCopy.Name, menu), GetAnchorX(slot.Wrapper));
@@ -1216,6 +1342,7 @@ namespace AuraBar
                         imgSrc,
                         isRunning ? matchingWins : null);
 
+                    AttachPinnedDragReorder(slot, indexCopy);
                     _dockSlots.Add(slot);
                     _dockAppsPanel.Children.Add(slot.Wrapper);
                 }
@@ -1246,8 +1373,8 @@ namespace AuraBar
 
                         string titleName = string.IsNullOrEmpty(w.ProcessName) ? w.Title : w.ProcessName;
                         DockIconSlot slot = null;
-                        slot = CreateWaveIconSlot(iconEl, w.Title, w.IsActive ? "Aktif" : "Berjalan",
-                            new List<string> { w.Title, "Klik Kanan: Pin ke Dock / Tutup" }, true, w.IsActive,
+                        slot = CreateWaveIconSlot(iconEl, w.Title, w.IsActive ? L.T("Aktif", "Active") : L.T("Berjalan", "Running"),
+                            new List<string> { w.Title, L.T("Klik kanan: sematkan atau tutup", "Right-click: pin or close") }, true, w.IsActive,
                             () => { if (_onFocusWindow != null) _onFocusWindow(winCopy.Handle, true); },
                             () =>
                             {
@@ -1257,7 +1384,7 @@ namespace AuraBar
                                     menu.Add(new GlassMenuItem
                                     {
                                         Glyph = "\uE718",
-                                        Label = "Pin ke Dock",
+                                        Label = L.T("Sematkan ke Dock", "Pin to Dock"),
                                         OnClick = () =>
                                         {
                                             string nice = string.IsNullOrEmpty(winCopy.ProcessName)
@@ -1269,32 +1396,32 @@ namespace AuraBar
                                                 ConfigManager.Save(_cfg);
                                             }
                                             if (_onRefreshAllBars != null) _onRefreshAllBars();
-                                            if (_onShowToast != null) _onShowToast("📌 Di-pin ke Dock: " + nice);
+                                            if (_onShowToast != null) _onShowToast(L.T("Disematkan ke Dock: ", "Pinned to Dock: ") + nice);
                                         }
                                     });
                                 }
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE90C",
-                                    Label = "Tempel Kiri (50%)",
+                                    Label = L.T("Bagi Kiri (50%)", "Snap Left (50%)"),
                                     OnClick = () => NativeMethods.SnapWindow(winCopy.Handle, "Left", _cfg)
                                 });
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE90D",
-                                    Label = "Tempel Kanan (50%)",
+                                    Label = L.T("Bagi Kanan (50%)", "Snap Right (50%)"),
                                     OnClick = () => NativeMethods.SnapWindow(winCopy.Handle, "Right", _cfg)
                                 });
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE740",
-                                    Label = "Tengah Fokus (80%)",
+                                    Label = L.T("Pusatkan Jendela", "Center Window"),
                                     OnClick = () => NativeMethods.SnapWindow(winCopy.Handle, "Center", _cfg)
                                 });
                                 menu.Add(new GlassMenuItem
                                 {
                                     Glyph = "\uE8BB",
-                                    Label = "Tutup Jendela",
+                                    Label = L.T("Tutup Jendela", "Close Window"),
                                     IsDanger = true,
                                     OnClick = () => NativeMethods.PostMessage(winCopy.Handle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero)
                                 });
