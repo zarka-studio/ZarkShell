@@ -1,0 +1,49 @@
+name: Build & Test ZarkaShell
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile ZarkaShell.exe
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\build.ps1
+
+      - name: Run self-test suite
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\tests\run_tests.ps1
+
+      - name: Build release package (Installer + Portable ZIP + SHA256SUMS)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\package.ps1
+
+      - name: Upload release artifacts
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: zarkashell-release
+          path: |
+            release\ZarkaShell-Setup-*-x64.exe
+            release\ZarkaShell-*-Portable-x64.zip
+            release\SHA256SUMS.txt
+          if-no-files-found: error

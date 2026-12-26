@@ -14,12 +14,12 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ZarkaShell Setup")]
-[assembly: AssemblyDescription("Installer & Uninstaller untuk ZarkaShell by Zarka Studio")]
+[assembly: AssemblyDescription("Installer & Uninstaller for ZarkaShell by Zarka Studio")]
 [assembly: AssemblyCompany("Zarka Studio")]
 [assembly: AssemblyProduct("ZarkaShell")]
 [assembly: AssemblyCopyright("Copyright © 2026 Zarka Studio")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 namespace ZarkaShellSetup
 {
@@ -71,7 +71,7 @@ namespace ZarkaShellSetup
 
     public class SetupWindow : Window
     {
-        private const string AppVersion = "1.3.0";
+        private const string AppVersion = "1.4.0";
         private static readonly string InstallDir = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Zarka Studio", "ZarkaShell");
         private static readonly string LegacyInstallDir = System.IO.Path.Combine(
@@ -207,13 +207,13 @@ namespace ZarkaShellSetup
 
             // Footer buttons
             var footer = new DockPanel { Margin = new Thickness(0, 16, 0, 0) };
-            _primaryBtn = CreateStyledButton(uninstallMode ? "Uninstall Sekarang" : "Instal ZarkaShell",
+            _primaryBtn = CreateStyledButton(uninstallMode ? "Uninstall Now" : "Install ZarkaShell",
                 uninstallMode ? "#FFEF4444" : "#FF3B82F6", Brushes.White);
             _primaryBtn.Click += OnPrimaryClick;
             DockPanel.SetDock(_primaryBtn, Dock.Right);
             footer.Children.Add(_primaryBtn);
 
-            _cancelBtn = CreateStyledButton("Batal", "#FF1E2433", BrushHex("#FFCBD5E1"));
+            _cancelBtn = CreateStyledButton("Cancel", "#FF1E2433", BrushHex("#FFCBD5E1"));
             _cancelBtn.Margin = new Thickness(0, 0, 10, 0);
             _cancelBtn.Click += (s, e) => { if (!_busy) Close(); };
             DockPanel.SetDock(_cancelBtn, Dock.Right);
@@ -245,7 +245,7 @@ namespace ZarkaShellSetup
                 var infoStack = new StackPanel();
                 infoStack.Children.Add(new TextBlock
                 {
-                    Text = "LOKASI INSTALASI (TANPA HAK ADMIN)",
+                    Text = "INSTALL LOCATION (NO ADMIN REQUIRED)",
                     FontSize = 10,
                     FontWeight = FontWeights.Bold,
                     Foreground = BrushHex("#FF38BDF8"),
@@ -260,7 +260,7 @@ namespace ZarkaShellSetup
                 });
                 infoStack.Children.Add(new TextBlock
                 {
-                    Text = "Ringan (~625 KB), Multi-Monitor Taskbar, Responsive Wallpaper HUD, Musik SMTC, Volume Mixer, & Jadwal Sholat.",
+                    Text = "Lightweight (~660 KB), Multi-Monitor Floating Taskbar, Adaptive Wallpaper HUD, SMTC Media Card, Volume Mixer, and English / Indonesian UI.",
                     FontSize = 11,
                     Foreground = BrushHex("#FF94A3B8"),
                     TextWrapping = TextWrapping.Wrap,
@@ -269,9 +269,9 @@ namespace ZarkaShellSetup
                 infoCard.Child = infoStack;
                 body.Children.Add(infoCard);
 
-                _chkAutoStart = MakeCheckBox("Jalankan otomatis saat Windows menyala (Startup kilat)", true);
-                _chkDesktopIcon = MakeCheckBox("Buat shortcut ZarkaShell di Desktop", true);
-                _chkLaunchAfter = MakeCheckBox("Jalankan ZarkaShell setelah instalasi selesai", true);
+                _chkAutoStart = MakeCheckBox("Launch automatically when Windows starts (Instant startup)", true);
+                _chkDesktopIcon = MakeCheckBox("Create ZarkaShell shortcut on Desktop", true);
+                _chkLaunchAfter = MakeCheckBox("Launch ZarkaShell after installation", true);
                 body.Children.Add(_chkAutoStart);
                 body.Children.Add(_chkDesktopIcon);
                 body.Children.Add(_chkLaunchAfter);
@@ -288,20 +288,20 @@ namespace ZarkaShellSetup
                     Margin = new Thickness(0, 0, 0, 14),
                     Child = new TextBlock
                     {
-                        Text = "Menghapus ZarkaShell akan menghentikan aplikasi, memulihkan taskbar bawaan Windows, serta menghapus shortcut dan entri startup secara bersih.",
+                        Text = "Uninstalling ZarkaShell will stop the app, restore the native Windows taskbar, and cleanly remove all shortcuts and startup entries.",
                         FontSize = 12,
                         Foreground = BrushHex("#FFE2E8F0"),
                         TextWrapping = TextWrapping.Wrap
                     }
                 };
                 body.Children.Add(warnCard);
-                _chkDeleteUserData = MakeCheckBox("Hapus juga pengaturan, catatan & wallpaper kustom (%APPDATA%\\ZarkaShell)", false);
+                _chkDeleteUserData = MakeCheckBox("Also remove settings, notes & custom wallpapers (%APPDATA%\\ZarkaShell)", false);
                 body.Children.Add(_chkDeleteUserData);
             }
 
             _statusTb = new TextBlock
             {
-                Text = uninstallMode ? "Siap menghapus ZarkaShell." : "Siap menginstal ZarkaShell v" + AppVersion + ".",
+                Text = uninstallMode ? "Ready to uninstall ZarkaShell." : "Ready to install ZarkaShell v" + AppVersion + ".",
                 FontSize = 11.5,
                 Foreground = BrushHex("#FFCBD5E1"),
                 Margin = new Thickness(2, 14, 2, 6)
@@ -461,11 +461,11 @@ namespace ZarkaShellSetup
             {
                 await Task.Run(() =>
                 {
-                    SetStep("Menghentikan versi ZarkaShell yang sedang berjalan...", 15);
+                    SetStep("Stopping running ZarkaShell instances...", 15);
                     StopRunningProcesses();
                     CleanupLegacyInstallLocations();
 
-                    SetStep("Menyalin file aplikasi ke " + InstallDir + "...", 40);
+                    SetStep("Copying application files to " + InstallDir + "...", 40);
                     Directory.CreateDirectory(InstallDir);
                     string targetExe = System.IO.Path.Combine(InstallDir, "ZarkaShell.exe");
                     ExtractEmbeddedPayload("ZarkaShell.exe", targetExe);
@@ -478,17 +478,17 @@ namespace ZarkaShellSetup
                         File.Copy(selfPath, uninstExe, true);
                     }
 
-                    SetStep("Membuat shortcut Start Menu & Desktop...", 65);
+                    SetStep("Creating Start Menu & Desktop shortcuts...", 65);
                     CreateShortcut(StartMenuLink, targetExe, "ZarkaShell — Desktop & Wallpaper Dashboard by Zarka Studio");
                     if (desktopShortcut)
                         CreateShortcut(DesktopLink, targetExe, "ZarkaShell — Desktop & Wallpaper Dashboard by Zarka Studio");
 
-                    SetStep("Mendaftarkan aplikasi di Windows Settings → Apps...", 80);
+                    SetStep("Registering app in Windows Settings → Installed Apps...", 80);
                     RegisterAddRemovePrograms(targetExe, uninstExe);
 
                     if (autoStart)
                     {
-                        SetStep("Mengatur startup kilat ZarkaShell...", 92);
+                        SetStep("Configuring instant Windows startup...", 92);
                         RegisterAutoStart(targetExe);
                     }
                     else
@@ -498,15 +498,15 @@ namespace ZarkaShellSetup
 
                     if (launchAfter)
                     {
-                        SetStep("Menjalankan ZarkaShell...", 98);
+                        SetStep("Launching ZarkaShell...", 98);
                         LaunchDetached(targetExe);
                     }
                 });
 
-                SetStep("✓ Instalasi selesai! ZarkaShell siap digunakan.", 100);
+                SetStep("✓ Installation complete! ZarkaShell is ready.", 100);
                 _done = true;
                 _busy = false;
-                _primaryBtn.Content = "Selesai";
+                _primaryBtn.Content = "Finish";
                 _primaryBtn.IsEnabled = true;
                 _cancelBtn.Visibility = Visibility.Collapsed;
             }
@@ -515,7 +515,7 @@ namespace ZarkaShellSetup
                 _busy = false;
                 _primaryBtn.IsEnabled = true;
                 _cancelBtn.IsEnabled = true;
-                SetStep("Gagal instalasi: " + ex.Message, 0);
+                SetStep("Installation failed: " + ex.Message, 0);
             }
         }
 
@@ -525,7 +525,7 @@ namespace ZarkaShellSetup
             {
                 await Task.Run(() =>
                 {
-                    SetStep("Menghentikan ZarkaShell & memulihkan taskbar Windows...", 25);
+                    SetStep("Stopping ZarkaShell & restoring Windows taskbar...", 25);
                     StopRunningProcesses();
                     try
                     {
@@ -537,10 +537,10 @@ namespace ZarkaShellSetup
                     }
                     catch { }
 
-                    SetStep("Menghapus entri Startup & Task Scheduler...", 50);
+                    SetStep("Removing Startup & Task Scheduler entries...", 50);
                     RemoveAutoStart();
 
-                    SetStep("Menghapus shortcut & pendaftaran aplikasi...", 75);
+                    SetStep("Removing shortcuts & app registration...", 75);
                     try { if (File.Exists(StartMenuLink)) File.Delete(StartMenuLink); } catch { }
                     try { if (File.Exists(LegacyStartMenuLink)) File.Delete(LegacyStartMenuLink); } catch { }
                     try { if (Directory.Exists(StartMenuDir) && Directory.GetFiles(StartMenuDir).Length == 0) Directory.Delete(StartMenuDir, false); } catch { }
@@ -549,19 +549,19 @@ namespace ZarkaShellSetup
 
                     if (deleteUserData)
                     {
-                        SetStep("Menghapus data & pengaturan pengguna...", 88);
+                        SetStep("Removing user settings & data...", 88);
                         try { if (Directory.Exists(AppDataDir)) Directory.Delete(AppDataDir, true); } catch { }
                     }
 
-                    SetStep("Membersihkan folder instalasi...", 96);
+                    SetStep("Cleaning up installation folder...", 96);
                     string targetExe = System.IO.Path.Combine(InstallDir, "ZarkaShell.exe");
                     try { if (File.Exists(targetExe)) File.Delete(targetExe); } catch { }
                 });
 
-                SetStep("✓ ZarkaShell berhasil dihapus dari komputer ini.", 100);
+                SetStep("✓ ZarkaShell has been uninstalled from this PC.", 100);
                 _done = true;
                 _busy = false;
-                _primaryBtn.Content = "Tutup";
+                _primaryBtn.Content = "Close";
                 _primaryBtn.IsEnabled = true;
                 _cancelBtn.Visibility = Visibility.Collapsed;
             }
@@ -570,7 +570,7 @@ namespace ZarkaShellSetup
                 _busy = false;
                 _primaryBtn.IsEnabled = true;
                 _cancelBtn.IsEnabled = true;
-                SetStep("Gagal uninstall: " + ex.Message, 0);
+                SetStep("Uninstall failed: " + ex.Message, 0);
             }
         }
 
@@ -610,7 +610,7 @@ namespace ZarkaShellSetup
             using (Stream s = asm.GetManifestResourceStream(resourceName))
             {
                 if (s == null)
-                    throw new InvalidOperationException("Payload " + resourceName + " tidak ditemukan dalam installer.");
+                    throw new InvalidOperationException("Embedded payload " + resourceName + " was not found inside the installer.");
                 using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write))
                 {
                     s.CopyTo(fs);
@@ -708,7 +708,7 @@ namespace ZarkaShellSetup
                 key.SetValue("UninstallString", "\"" + uninstallExe + "\" --uninstall");
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                key.SetValue("EstimatedSize", 625, RegistryValueKind.DWord);
+                key.SetValue("EstimatedSize", 660, RegistryValueKind.DWord);
             }
         }
 

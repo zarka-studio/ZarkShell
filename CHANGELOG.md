@@ -1,5 +1,19 @@
 # Changelog — ZarkaShell by Zarka Studio
 
+## v1.4.0 (2026-12-26)
+Major UX clarity, layout precision, bilingual localization (English default + Bahasa Indonesia), modular customization, and streamlined focus as a pure desktop shell.
+
+### Layout, Clarity & Flexibility
+- **Zero-Clipping Adaptive HUD:** Fixed vertical font overhang clipping on `1920×1080 @ 150% DPI` screens using `LineStackingStrategy.BlockLineHeight`, added readable contrast floor, frosted navigation pill capsule, Control Deck tile max-height cap, and horizontal `‹ / ›` scroll controls on the Shortcuts shelf.
+- **Taskbar Polish & Drag-and-Drop Reorder:** Added smart width compaction, symmetric right-zone capsule sizing (`MinWidth = 28` for `100%` CPU/RAM readouts), and live horizontal drag-and-drop reordering for pinned dock apps.
+- **HUD Scale Presets & Modular Stat Cards:** Added `Small (85%)` / `Medium (100%)` / `Large (112%)` HUD scale presets plus individual toggles for `CPU`, `RAM`, `Network`, and `Storage` stat cards in Settings and the HUD Customize menu.
+- **Bilingual Localization (English Default + Bahasa Indonesia):** Full live language switching across HUD, Taskbar, System Tray, Settings, all Flyouts, and Command Palette (`english` / `indonesia`), with automatic mapping of weather conditions, prayer names, and built-in Control Deck labels.
+
+### Streamlining, Stability & Release Hygiene
+- **Focused Desktop Shell Footprint:** Removed out-of-scope system booster utilities (`JunkCleaner`, system-wide `OptimizeSystemRamMB`, and static offline currency rates) to eliminate UAC/antivirus false positives and reduce binary size (`~655 KB`).
+- **Runtime Hygiene & Smart Defaults:** Added clean `error.log` rotation (`error.log.old` at 256 KB), bounded clipboard image history (`MaxUnpinnedImages = 5`, max `800 KB`/image), explicit `asInvoker` execution level in `app.manifest`, region-aware first-run default for Prayer Times, and full `%APPDATA%` isolation for the self-test suite.
+- **Installer & CI:** Updated `ZarkaShellSetup` installer to v1.4.0 (English UI), integrated self-tests into `package.ps1`, and added GitHub Actions CI (`.github/workflows/ci.yml`).
+
 ## v1.3.0 (2026-12-24)
 Upgrade menyeluruh pada **Floating Taskbar Multi-Monitor**, **Wallpaper Widget Responsif**, optimasi performa *event-driven*, monitor sistem, otomatisasi cerdas, serta keamanan & pemulihan konfigurasi.
 

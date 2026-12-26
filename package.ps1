@@ -1,11 +1,13 @@
 $ErrorActionPreference = "Stop"
 $projDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$version = "1.3.0"
+$version = "1.4.0"
 $fw = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319"
 $csc = "$fw\csc.exe"
 $wpf = "$fw\WPF"
 
-# 1. Build core ZarkaShell.exe first
+# 1. Run self-test suite & build core ZarkaShell.exe
+& (Join-Path $projDir "tests\run_tests.ps1")
+if ($LASTEXITCODE -ne 0) { throw "Self-test suite failed ($LASTEXITCODE)" }
 & (Join-Path $projDir "build.ps1")
 $coreExe = Join-Path $projDir "dist\ZarkaShell.exe"
 if (-not (Test-Path $coreExe)) { throw "Core executable not found: $coreExe" }
