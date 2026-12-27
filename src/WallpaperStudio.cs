@@ -23,8 +23,8 @@ namespace AuraBar
 
     /// <summary>
     /// 1-Click Theme & Wallpaper Studio:
-    /// Generates silky dithered 1920x1080 minimalist wallpapers + 4 rich illustrated scenic artworks
-    /// (Senja Pegunungan, Aurora Malam, Sakura Pagi, Neon Horizon) or applies any custom image
+    /// Generates silky dithered adaptive wallpapers + 5 HUD-aware illustrated scenic artworks
+    /// (Senja Nusantara, Crimson Ridge, Arctic Aurora, Kyoto Dawn, Neon Horizon) or applies any custom image
     /// across ALL Windows 11 Virtual Desktops + Lock Screen simultaneously.
     /// </summary>
     public static class WallpaperStudio

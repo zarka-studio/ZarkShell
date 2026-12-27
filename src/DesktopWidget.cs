@@ -1346,10 +1346,10 @@ namespace AuraBar
                         });
                     }
                     var menu = new DarkGlassMenuFlyout(_theme, ShortenShortcutLabel(scItem.Name), menuItems);
-                    var pt = tile.PointToScreen(new Point(0, 0));
-                    double dpi = GetDpiScale();
+                    Point ptDip;
+                    TryGetScreenDip(tile, new Point(0, 0), out ptDip);
                     double estMenuH = Math.Min(380, 52 + menuItems.Count * 36);
-                    OpenHudFlyout(menu, (pt.X / dpi) - 24, (pt.Y / dpi) - estMenuH - 6);
+                    OpenHudFlyout(menu, ptDip.X - 24, ptDip.Y - estMenuH - 6);
                 };
 
                 _shortcutsStrip.Children.Add(tile);
@@ -1552,11 +1552,9 @@ namespace AuraBar
                         BuildShell();
                         Tick(true);
                     });
-                var pos = tile.PointToScreen(new Point(0, 0));
-                double dpi = 1.0;
-                var src = PresentationSource.FromVisual(this);
-                if (src != null && src.CompositionTarget != null) dpi = src.CompositionTarget.TransformToDevice.M11;
-                OpenHudFlyout(editor, (pos.X / dpi) - 348, (pos.Y / dpi) - 40);
+                Point posDip;
+                TryGetScreenDip(tile, new Point(0, 0), out posDip);
+                OpenHudFlyout(editor, posDip.X - 348, posDip.Y - 40);
             };
 
             return tile;
@@ -1970,11 +1968,10 @@ namespace AuraBar
                     }
                 };
                 var menu = new DarkGlassMenuFlyout(_theme, L.T("Atur HUD Desktop", "Customize Desktop HUD"), items);
-                double dpi = GetDpiScale();
-                if (dpi <= 0) dpi = 1.0;
-                var pt = layoutPill.PointToScreen(new Point(0, 0));
+                Point ptDip;
+                TryGetScreenDip(layoutPill, new Point(0, 0), out ptDip);
                 double estH = Math.Min(420, 52 + items.Count * 32);
-                OpenHudFlyout(menu, (pt.X / dpi) - 36, (pt.Y / dpi) - estH - 8);
+                OpenHudFlyout(menu, ptDip.X - 36, ptDip.Y - estH - 8);
             };
             _dotsPanel.Children.Add(layoutPill);
         }
@@ -2073,9 +2070,9 @@ namespace AuraBar
             {
                 e.Handled = true;
                 var pf = new PrayerTimesFlyout(_theme, _mon, _cfg, () => { _paintedLoadedPrayer = false; Tick(true); });
-                var pt = statusRow.PointToScreen(new Point(0, statusRow.ActualHeight + 6));
-                double dpi = GetDpiScale();
-                OpenHudFlyout(pf, (pt.X / dpi) - 12, pt.Y / dpi);
+                Point ptDip;
+                TryGetScreenDip(statusRow, new Point(0, statusRow.ActualHeight + 6), out ptDip);
+                OpenHudFlyout(pf, ptDip.X - 12, ptDip.Y);
             };
             leftHero.Children.Add(statusRow);
 
@@ -3767,6 +3764,21 @@ namespace AuraBar
             }
         }
 
+        private bool TryGetScreenDip(Visual visual, Point localOffset, out Point screenDip)
+        {
+            screenDip = new Point(Left + Width * 0.5, Top + Height * 0.5);
+            if (visual == null || PresentationSource.FromVisual(visual) == null) return false;
+            try
+            {
+                double dpi = GetDpiScale();
+                if (dpi <= 0) dpi = 1.0;
+                var pt = visual.PointToScreen(localOffset);
+                screenDip = new Point(pt.X / dpi, pt.Y / dpi);
+                return true;
+            }
+            catch { return false; }
+        }
+
         private void OpenJunkCleanerAtElement(FrameworkElement anchor)
         {
             var jf = new JunkCleanerFlyout(_theme, _onJunkCleaned, () =>
@@ -3775,20 +3787,14 @@ namespace AuraBar
                 RefreshDesktopShortcuts(true);
                 Tick(true);
             });
-            double dpi = GetDpiScale();
-            if (dpi <= 0) dpi = 1.0;
             double left = Left + Width / 2.0 - 192;
             double top = Top + 80;
-            try
+            Point ptDip;
+            if (anchor != null && TryGetScreenDip(anchor, new Point(0, anchor.ActualHeight + 6), out ptDip))
             {
-                if (anchor != null)
-                {
-                    var pt = anchor.PointToScreen(new Point(0, anchor.ActualHeight + 6));
-                    left = (pt.X / dpi) - 80;
-                    top = pt.Y / dpi;
-                }
+                left = ptDip.X - 80;
+                top = ptDip.Y;
             }
-            catch { }
             OpenHudFlyout(jf, left, top);
         }
     }
