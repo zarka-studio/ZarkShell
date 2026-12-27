@@ -98,4 +98,13 @@ jobs:
           $assets = Get-ChildItem -LiteralPath "release" -File | ForEach-Object { $_.FullName }
           if ($assets.Count -lt 3) { throw "Expected 3 release assets, found $($assets.Count)" }
 
-          gh release create $tag @assets --title "ZarkaShell $tag" --notes-file $notesFile --verify-tag
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+          if ($exists) {
+            gh release edit $tag --title "ZarkaShell $tag" --notes-file $notesFile
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title "ZarkaShell $tag" --notes-file $notesFile --verify-tag
+          }

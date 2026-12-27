@@ -1,40 +1,22 @@
 # Changelog — ZarkaShell by Zarka Studio
 
-## v1.4.1 (2026-12-26)
-Upgrade-safe language migration and automated localization regression guard.
+## v1.3.0 (2026-12-27)
+Major release featuring **Multi-Monitor Floating Taskbar**, **Zero-Clipping Adaptive HUD**, **4 Curated Signature Themes**, **Live Dynamic Card Frames**, **HUD-Aware Artistic Wallpaper Studio**, **Bilingual EN/ID UI**, **Safe-First Junk Cleaner & RAM Optimizer**, **Diagnostics**, and **Automated CI/Release**.
 
-### Fixes & Quality Gates
-- **Smooth Language Migration on Upgrade:** Legacy pre-v1.4.0 configs without a `Language` key automatically preserve Bahasa Indonesia (`id`) on upgrade instead of abruptly switching to English, while fresh installations follow the Windows display language (`id-ID` → Indonesian, others → English).
-- **Automated Localization Lint (`tests/check_localization.ps1`):** Added a static UI string check integrated into `tests/run_tests.ps1` and GitHub Actions CI to prevent untranslated UI strings from slipping into future releases.
+### Visual Design, Themes, Live Frames & Wallpaper Studio
+- **4 Curated Signature Themes:** Streamlined theme catalog to 4 distinct, high-contrast styles — **Liquid Glass** (auto-adaptive light/dark), **Obsidian Matte**, **Warm Paper**, and **Cyber Neon** — with automatic migration for legacy theme configs.
+- **Live Dynamic Card Frame Engine (`FrameOverlay`):** Real-time vector frames (`None`, `Ornamental Gold`, `Cyber HUD`, `Minimal Glow`) that wrap HUD cards (including Clock/Weather hero), Navigation Pill, Shortcuts Shelf, and Taskbar — adapting automatically as layout scale or modular cards change.
+- **HUD-Aware Artistic Wallpaper Studio (`v4`):** 5 illustrated scenic presets (**Senja Nusantara**, **Crimson Ridge**, **Arctic Aurora**, **Kyoto Dawn**, **Neon Horizon**) composed around HUD text zones for crisp readability, plus full-screen adaptive rendering and custom wallpaper support.
 
-## v1.4.0 (2026-12-26)
-Major UX clarity, layout precision, bilingual localization (English default + Bahasa Indonesia), modular customization, and streamlined focus as a pure desktop shell.
+### Layout, Taskbar & Bilingual Localization
+- **Multi-Monitor Floating Taskbar & Drag-and-Drop Reorder:** Supports **All Displays**, **Primary Only**, **Follow Cursor**, or **Specific Display** with `PerMonitorV2` DPI, `SetWinEventHook` event-driven foreground tracking, smart width compaction, live horizontal icon reordering, and quick window snap (`Snap Left`, `Snap Right`, `Focus Center`).
+- **Zero-Clipping Adaptive HUD:** Fixed vertical font overhang clipping on `1920×1080 @ 150% DPI` screens (`LineStackingStrategy.BlockLineHeight`), added `Small (85%)` / `Medium (100%)` / `Large (112%)` HUD scale presets, modular stat card toggles (`CPU`, `RAM`, `Network`, `Storage`), Control Deck tile height caps, and horizontal `‹ / ›` scroll controls on the Shortcuts shelf.
+- **Bilingual UI (English Default + Bahasa Indonesia):** Live language switching across HUD, Taskbar, System Tray, Settings, all Flyouts, and Command Palette, with upgrade-safe migration preserving Indonesian (`id`) on legacy configs and automated localization lint (`tests/check_localization.ps1`).
 
-### Layout, Clarity & Flexibility
-- **Zero-Clipping Adaptive HUD:** Fixed vertical font overhang clipping on `1920×1080 @ 150% DPI` screens using `LineStackingStrategy.BlockLineHeight`, added readable contrast floor, frosted navigation pill capsule, Control Deck tile max-height cap, and horizontal `‹ / ›` scroll controls on the Shortcuts shelf.
-- **Taskbar Polish & Drag-and-Drop Reorder:** Added smart width compaction, symmetric right-zone capsule sizing (`MinWidth = 28` for `100%` CPU/RAM readouts), and live horizontal drag-and-drop reordering for pinned dock apps.
-- **HUD Scale Presets & Modular Stat Cards:** Added `Small (85%)` / `Medium (100%)` / `Large (112%)` HUD scale presets plus individual toggles for `CPU`, `RAM`, `Network`, and `Storage` stat cards in Settings and the HUD Customize menu.
-- **Bilingual Localization (English Default + Bahasa Indonesia):** Full live language switching across HUD, Taskbar, System Tray, Settings, all Flyouts, and Command Palette (`english` / `indonesia`), with automatic mapping of weather conditions, prayer names, and built-in Control Deck labels.
-
-### Streamlining, Stability & Release Hygiene
-- **Focused Desktop Shell Footprint:** Removed out-of-scope system booster utilities (`JunkCleaner`, system-wide `OptimizeSystemRamMB`, and static offline currency rates) to eliminate UAC/antivirus false positives and reduce binary size (`~655 KB`).
-- **Runtime Hygiene & Smart Defaults:** Added clean `error.log` rotation (`error.log.old` at 256 KB), bounded clipboard image history (`MaxUnpinnedImages = 5`, max `800 KB`/image), explicit `asInvoker` execution level in `app.manifest`, region-aware first-run default for Prayer Times, and full `%APPDATA%` isolation for the self-test suite.
-- **Installer & CI:** Updated `ZarkaShellSetup` installer to v1.4.0 (English UI), integrated self-tests into `package.ps1`, and added GitHub Actions CI (`.github/workflows/ci.yml`).
-
-## v1.3.0 (2026-12-24)
-Upgrade menyeluruh pada **Floating Taskbar Multi-Monitor**, **Wallpaper Widget Responsif**, optimasi performa *event-driven*, monitor sistem, otomatisasi cerdas, serta keamanan & pemulihan konfigurasi.
-
-### Taskbar & Performa Event-Driven
-- **Floating Taskbar Multi-Monitor (`MonitorManager` & `SecondaryBarWindow`):** Mendukung mode **Semua Monitor**, **Monitor Utama**, **Ikuti Kursor**, atau **Layar Spesifik** dengan `Filter Jendela per Monitor`, DPI campuran `PerMonitorV2`, penanganan taskbar sekunder & `Smart Dodge` per layar.
-- **Event-Driven Shell Hook (`SetWinEventHook`):** Hook Win32 native (`EVENT_SYSTEM_FOREGROUND` & `EVENT_SYSTEM_MINIMIZESTART/END`) dengan *coalescing* `60 ms` agar sorotan aplikasi aktif di Dock dan deteksi fullscreen bereaksi instan tanpa membebani CPU saat idle (`UnhookWinEvent` bersih saat keluar).
-- **Taskbar Polish & Quick Window Snap:** Ukuran tombol kapsul seragam (`26×26`), spasi tepi bar seimbang, dot indikator **File Shelf**, simetri kapsul jam dengan cache string, indikator bar aplikasi aktif `14 px`, serta menu klik kanan **`Tempel Kiri (50%)`**, **`Tempel Kanan (50%)`**, dan **`Tengah Fokus (80%)`**.
-- **File Shelf & Clipboard Terenkripsi DPAPI:** Rak transit drag-and-drop (`FileShelfFlyout` lengkap dengan jumlah item & `Salin Path`), serta riwayat clipboard teks & gambar DPAPI dengan kotak pencarian, `Enter` salin teratas, dan pin.
-
-### Wallpaper Widget, Monitor Performa, Otomatisasi, & Keamanan
-- **Wallpaper HUD Responsif & Hover Polish:** Penyesuaian otomatis lebar, tinggi panggung, jam hero, & posisi aman terhadap ukuran layar PC, DPI, dan taskbar Windows; efek hover lift halus pada kartu (`1.012×`) & tombol Play (`1.06×`), perbaikan klik kartu `STORAGE` ke halaman System (`Page 2`), 4 preset tata letak cepat (**Lengkap / Minimalis / Kerja / Monitor**), dan sakelar Control Deck / Rak Shortcuts.
-- **Monitor Performa & Baterai Adaptif:** Pemantauan utilitas **GPU**, **sensor suhu CPU** (ACPI Thermal Zone bila tersedia), estimasi **sisa baterai**, pengingat waktu sholat & agenda berjadwal (`tugas ... jam HH:mm`), serta interval polling adaptif baterai (`2 dtk` di AC → `4 dtk` di baterai).
-- **Smart Automation (`EvaluateSmartAutomation`):** Mode Hemat Baterai Otomatis, Mode Gaming Otomatis saat fullscreen, dan Jadwal Kerja Otomatis.
-- **Keamanan, Pemulihan Config, & Pengujian (`tests/`):** Validasi & sanitasi `PinnedApps` serta `DesktopShortcuts` saat load & impor (memblokir UNC, `.ps1`, URL `http://`, & argumen script berisiko), cadangan otomatis `config.lastgood.json`, serta suite unit self-test (`tests\run_tests.ps1`).
+### System Tools, Diagnostics, Security & Quality Gates
+- **Safe-First Junk Cleaner & RAM Optimizer:** Restored and redesigned Junk Cleaner with a hero summary card, progress bar, quick presets (`Safe / + Recycle / All / None`), and safe defaults (non-Admin temp/caches checked; Admin/Prefetch unchecked by default), plus 1-click RAM Optimizer with 3s cooldown and before→after feedback.
+- **Diagnostics & Logs:** Added `Copy Diagnostics` (with automatic `%USERPROFILE%` privacy scrubbing) and `Open Log Folder` in Settings → System, plus `error.log` rotation (`256 KB`) and bounded DPAPI clipboard image history (`MaxUnpinnedImages = 5`).
+- **Security, Testing & CI:** Strict target/import sanitization (blocks UNC, `.ps1`, insecure `http://`), atomic `config.json` + `config.lastgood.json` recovery, `asInvoker` manifest, **117 automated unit & WPF HUD layout smoke tests**, and GitHub Actions CI + automated SHA-256 verified Releases.
 
 ## v1.2.0 (2026-12-20)
 Pembersih sampah permanen 1-klik, penyesuaian wallpaper sesuai layar, perbaikan tata letak bar/flyout, dan peningkatan stabilitas sistem.

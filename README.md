@@ -5,7 +5,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0EA5E9)](#system-requirements)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.x-64748B)](#system-requirements)
 
-**ZarkaShell** is a lightweight, zero-dependency desktop shell for **Windows 10 & Windows 11 (x64)** — combining a **Multi-Monitor Floating Taskbar**, an **Adaptive Wallpaper Dashboard (HUD)**, a **Theme & Wallpaper Studio**, and an instant **Command Palette (`Alt + Space`)** in a single native executable (`~655 KB`, `< 1%` idle CPU).
+**ZarkaShell** is a lightweight, zero-dependency desktop shell for **Windows 10 & Windows 11 (x64)** — combining a **Multi-Monitor Floating Taskbar**, an **Adaptive Wallpaper Dashboard (HUD)**, **Live Dynamic Card Frames**, an **Artistic Theme & Wallpaper Studio**, and an instant **Command Palette (`Alt + Space`)** in a single native executable (`~730 KB`, `< 1%` idle CPU).
 
 Built-in **English (default) & Bahasa Indonesia** live language switching across the entire interface.
 
@@ -25,13 +25,14 @@ Built-in **English (default) & Bahasa Indonesia** live language switching across
 - **Zero-Clipping Responsive Layout:** Scales cleanly across standard, ultrawide, and high-DPI laptop screens with **HUD Scale Presets** (`Small 85%` / `Medium 100%` / `Large 112%`) and 4 layout presets (`Full`, `Minimal`, `Work`, `Monitor`).
 - **Home Page:** Hero digital clock, live weather + 3-day forecast, **SMTC Media Card** (album art, blurred backdrop, interactive seek bar, equalizer, multi-session switcher), optional **Prayer Times** (auto-enabled in Indonesia region, toggleable in Settings), and **Modular Stat Cards** (`CPU`, `RAM`, `Network`, `Storage` — toggle each card individually).
 - **Planner Page:** Daily tasks with natural-language reminders (`todo send report at 15:30`), **Focus Timer / Pomodoro**, and auto-saving **Quick Notes (Scratchpad)**.
-- **System Page:** Live CPU, GPU, thermal sensor (when available), RAM, network throughput, disk usage, battery estimate, and quick access to Task Manager.
+- **System Page:** Live CPU, GPU, thermal sensor (when available), RAM, network throughput, disk usage, battery estimate, 1-click **RAM Optimizer** (with before/after stats), **Safe-First Junk Cleaner**, and quick access to Task Manager.
 - **Control Deck & Shortcuts Shelf:** 6 customizable right-rail action tiles (apps, folders, `https://` URLs, or system actions) + auto-synced Desktop Shortcuts shelf (including Recycle Bin) with horizontal scroll controls.
 - **Peek Wallpaper Toggle:** One-click eye button fades HUD cards temporarily so you can admire your wallpaper unobstructed.
 
-### 3. Multi-Style Theme & Wallpaper Studio
-- **8 Built-In Styles:** Glass (`Dark Glass`, `Liquid Clear`, `Light Glass`) and Solid/Matte (`OLED Pitch`, `Warm Paper`, `Catppuccin Mocha`, `Nord Frost`, `Cyber Neon`).
-- **1-Click Studio & Scenic Presets:** Adaptive resolution-matched wallpapers, 4 HD scenic artworks, custom image picker, wallpaper fit modes (`Fill`, `Fit`, `Stretch`, `Center`), and live HUD card opacity (`5%–95%`).
+### 3. Curated Theme Studio, Live Dynamic Frames & Artistic Wallpapers
+- **4 Curated Signature Themes:** **Liquid Glass** (auto-adaptive light/dark), **Obsidian Matte**, **Warm Paper**, and **Cyber Neon**.
+- **Live Dynamic Card Frames:** Real-time vector overlays (`None`, `Ornamental Gold`, `Cyber HUD`, `Minimal Glow`) that adapt seamlessly to HUD cards, Navigation Pill, Shortcuts Shelf, and Taskbar.
+- **HUD-Aware Artistic Wallpaper Studio:** 5 resolution-matched scenic artworks (**Senja Nusantara**, **Crimson Ridge**, **Arctic Aurora**, **Kyoto Dawn**, **Neon Horizon**) composed for crisp HUD contrast, plus custom image picker, wallpaper fit modes (`Fill`, `Fit`, `Stretch`, `Center`), and live HUD card opacity (`5%–95%`).
 - **Optional Auto Day/Night Theme** switching at 06:00 & 18:00.
 
 ### 4. Productivity Utilities & Command Palette (`Alt + Space`)
@@ -47,12 +48,12 @@ Built-in **English (default) & Bahasa Indonesia** live language switching across
 > **Easiest way:** Download the ready-to-run build from **[GitHub Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
 
 ### Option A — Official Installer (Recommended)
-1. Download **`ZarkaShell-Setup-v1.4.1-x64.exe`** from **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
+1. Download **`ZarkaShell-Setup-v1.3.0-x64.exe`** from **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
 2. Run the installer (no Administrator / UAC prompt required).
 3. Installs cleanly to `%LOCALAPPDATA%\Zarka Studio\ZarkaShell`, adds Start Menu shortcuts, registers in **Windows Settings → Installed Apps**, and restores the native Windows taskbar cleanly if uninstalled.
 
 ### Option B — Portable Build (No Installation)
-1. Download **`ZarkaShell-v1.4.1-Portable-x64.zip`** from **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
+1. Download **`ZarkaShell-v1.3.0-Portable-x64.zip`** from **[Releases](https://github.com/zarka-studio/ZarkShell/releases)**.
 2. Extract anywhere and run **`ZarkaShell.exe`**.
 
 > **Windows SmartScreen Note:** Because this open-source app is not signed with a paid EV certificate, Windows SmartScreen may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway**, or verify the file hash against `SHA256SUMS.txt`, or compile directly from source below.
@@ -62,7 +63,7 @@ Built-in **English (default) & Bahasa Indonesia** live language switching across
 ## System Requirements
 - **OS:** Windows 10 (1903+) or Windows 11 (64-bit / x64)
 - **Runtime:** .NET Framework 4.x (pre-installed on Windows 10 & 11 — no extra downloads)
-- **Footprint:** ~655 KB binary, ~60 MB working set, `< 1%` idle CPU
+- **Footprint:** ~730 KB binary, ~60 MB working set, `< 1%` idle CPU
 
 ---
 
@@ -86,7 +87,7 @@ cd ZarkShell
   ```bat
   powershell -ExecutionPolicy Bypass -File .\build.ps1
   ```
-- **Run Self-Test Suite & Localization Lint (46 isolated unit tests):**
+- **Run Self-Test Suite & Localization Lint (117 isolated unit & HUD layout tests):**
   ```bat
   powershell -ExecutionPolicy Bypass -File .\tests\run_tests.ps1
   ```
