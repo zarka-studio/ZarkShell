@@ -77,7 +77,7 @@ jobs:
           # Extract section for this tag from CHANGELOG.md if present
           $notes = "Release $tag of ZarkaShell by Zarka Studio.`r`n`r`nIncludes SHA-256 verified Installer (--silent upgrade supported) and Portable ZIP."
           if (Test-Path "CHANGELOG.md") {
-            $lines = Get-Content "CHANGELOG.md"
+            $lines = [System.IO.File]::ReadAllLines("CHANGELOG.md", [System.Text.Encoding]::UTF8)
             $escaped = [regex]::Escape($tag)
             $start = -1
             $end = $lines.Count
