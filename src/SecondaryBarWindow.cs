@@ -639,6 +639,18 @@ namespace AuraBar
             barGrid.Children.Add(rightPanel);
 
             dockLayers.Children.Add(barGrid);
+            string secFrameStyle = ConfigManager.NormalizeCardFrameStyle(_cfg != null ? _cfg.CardFrameStyle : "None");
+            if (secFrameStyle != "None")
+            {
+                dockLayers.Children.Add(new OrnamentalFrameOverlay
+                {
+                    FrameStyle = secFrameStyle,
+                    AccentColor = _theme.AccentColor,
+                    IsCapsule = true,
+                    CornerRadius = radius,
+                    IsLightSurface = !_theme.IsDark
+                });
+            }
             _dockBorder.Child = dockLayers;
             outerGrid.Children.Add(_dockBorder);
             Content = outerGrid;

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
@@ -14,8 +15,8 @@ using System.Windows.Threading;
 [assembly: AssemblyCompany("Zarka Studio")]
 [assembly: AssemblyProduct("ZarkaShell")]
 [assembly: AssemblyCopyright("Copyright © Zarka Studio")]
-[assembly: AssemblyVersion("1.4.1.0")]
-[assembly: AssemblyFileVersion("1.4.1.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace AuraBar
 {
@@ -25,6 +26,81 @@ namespace AuraBar
         private static readonly object _logLock = new object();
         private static readonly string LogPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZarkaShell", "error.log");
+
+        public static string LogDirectory { get { return Path.GetDirectoryName(LogPath); } }
+        public static string ErrorLogPath { get { return LogPath; } }
+
+        public static string BuildDiagnosticsReport(AppConfig cfg)
+        {
+            var sb = new StringBuilder();
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) ?? "";
+            sb.AppendLine("=== ZarkaShell Diagnostics ===");
+            sb.AppendLine("Version: v" + AppUpdater.GetCurrentVersionString() + " (" + (AppUpdater.IsInstalledMode() ? "Installed" : "Portable") + ")");
+            sb.AppendLine("Timestamp: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss zzz", System.Globalization.CultureInfo.InvariantCulture));
+            sb.AppendLine("OS: " + Environment.OSVersion + " (64-bit OS: " + Environment.Is64BitOperatingSystem + ", 64-bit Proc: " + Environment.Is64BitProcess + ")");
+            sb.AppendLine("Runtime: .NET " + Environment.Version + " | Culture: " + System.Globalization.CultureInfo.CurrentUICulture.Name);
+            sb.AppendLine("RenderMode: " + RenderOptions.ProcessRenderMode);
+
+            try
+            {
+                using (var p = Process.GetCurrentProcess())
+                {
+                    sb.AppendLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "Process: WS={0:0.0} MB | Private={1:0.0} MB | Handles={2} | Threads={3}",
+                        p.WorkingSet64 / (1024.0 * 1024.0), p.PrivateMemorySize64 / (1024.0 * 1024.0), p.HandleCount, p.Threads.Count));
+                }
+            }
+            catch { }
+
+            try
+            {
+                var screens = MonitorManager.GetAllScreens();
+                sb.AppendLine("Displays (" + screens.Count + "):");
+                for (int i = 0; i < screens.Count; i++)
+                {
+                    var s = screens[i];
+                    sb.AppendLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "  [{0}] {1:0}x{2:0} DIP @ {3:0}% DPI{4}",
+                        i, s.WidthDip, s.HeightDip, s.DpiScale * 100.0, s.IsPrimary ? " (Primary)" : ""));
+                }
+            }
+            catch { }
+
+            if (cfg != null)
+            {
+                sb.AppendLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "Config: Lang={0} | Theme={1} | Pos={2} | BarMon={3} | HudPreset={4} | HudScale={5}% | HudOpacity={6}% | HUD={7} | Prayer={8}",
+                    cfg.Language, cfg.Theme, cfg.Position, cfg.BarMonitorMode, cfg.HudLayoutPreset,
+                    cfg.HudScalePercent, cfg.HudOpacityPercent, cfg.ShowDesktopWidget, cfg.ShowPrayerTimes));
+            }
+
+            sb.AppendLine("--- Recent error.log (last 10 lines) ---");
+            try
+            {
+                if (File.Exists(LogPath))
+                {
+                    var lines = File.ReadAllLines(LogPath, Encoding.UTF8);
+                    int start = Math.Max(0, lines.Length - 10);
+                    for (int i = start; i < lines.Length; i++)
+                    {
+                        string ln = lines[i];
+                        if (!string.IsNullOrEmpty(userProfile))
+                            ln = ln.Replace(userProfile, "%USERPROFILE%");
+                        sb.AppendLine(ln);
+                    }
+                }
+                else
+                {
+                    sb.AppendLine("No errors logged.");
+                }
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("Could not read error.log: " + ex.Message);
+            }
+
+            return sb.ToString().TrimEnd();
+        }
 
         public static void Error(string where, Exception ex)
         {
@@ -57,6 +133,11 @@ namespace AuraBar
         [STAThread]
         public static void Main(string[] args)
         {
+            if (args != null && args.Length > 0 && string.Equals(args[0], "--clean-admin", StringComparison.OrdinalIgnoreCase))
+            {
+                Environment.ExitCode = JunkCleaner.RunElevatedCli(args);
+                return;
+            }
             bool createdNew;
             _mutex = new Mutex(false, "Local\\ZarkaShell_SingleInstance_Mutex", out createdNew);
             bool acquired = false;

@@ -1477,4 +1477,514 @@ namespace AuraBar
             RootBorder.Child = stack;
         }
     }
+
+    // 9. Redesigned Safe-First System Junk Cleaner Flyout
+    public class JunkCleanerFlyout : GlassFlyoutBase
+    {
+        private readonly Action<string> _onToast;
+        private readonly Action _onCleaned;
+        private readonly StackPanel _catListPanel;
+        private readonly TextBlock _heroSizeTb;
+        private readonly TextBlock _heroMetaTb;
+        private readonly TextBlock _statusTb;
+        private readonly Border _progressTrack;
+        private readonly TranslateTransform _progressShift;
+        private readonly Button _cleanBtn;
+        private readonly Button _rescanBtn;
+        private readonly Dictionary<string, CheckBox> _checks = new Dictionary<string, CheckBox>();
+        private List<JunkCategoryInfo> _categories = new List<JunkCategoryInfo>();
+        private bool _busy;
+
+        public JunkCleanerFlyout(AuraTheme theme, Action<string> onToast = null, Action onCleaned = null)
+            : base(theme, 384, 540)
+        {
+            _onToast = onToast;
+            _onCleaned = onCleaned;
+
+            var root = new StackPanel();
+
+            // Header
+            var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var closeBtn = UiHelpers.CreateIconButton(theme, "\uE711", 11, L.T("Tutup (Esc)", "Close (Esc)"), () => { if (!_busy) Close(); });
+            DockPanel.SetDock(closeBtn, Dock.Right);
+            hdr.Children.Add(closeBtn);
+
+            var badgeGlyph = UiHelpers.CreateGlyph("\uE74D", 15, theme.Accent);
+            badgeGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+            badgeGlyph.VerticalAlignment = VerticalAlignment.Center;
+            var badge = new Border
+            {
+                Width = 34,
+                Height = 34,
+                CornerRadius = new CornerRadius(11),
+                Background = theme.AccentSoft,
+                BorderBrush = theme.Accent,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new Grid { Children = { badgeGlyph } }
+            };
+            DockPanel.SetDock(badge, Dock.Left);
+            hdr.Children.Add(badge);
+
+            var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            titleStack.Children.Add(UiHelpers.CreateText(L.T("Pembersih Sampah", "Junk Cleaner"), 13.8, theme.TextPrimary, FontWeights.Bold));
+            var hdrSub = UiHelpers.CreateText(L.T("Hapus cache & file sementara dengan aman", "Safely remove temporary & cache files"), 10.3, theme.TextSecondary);
+            hdrSub.TextTrimming = TextTrimming.CharacterEllipsis;
+            hdrSub.MaxWidth = 270;
+            titleStack.Children.Add(hdrSub);
+            hdr.Children.Add(titleStack);
+            root.Children.Add(hdr);
+
+            // Hero Summary Card
+            var heroStack = new StackPanel();
+            var heroTop = new DockPanel();
+            _heroMetaTb = UiHelpers.CreateText(L.T("Memindai...", "Scanning..."), 10.8, theme.TextSecondary, FontWeights.SemiBold);
+            _heroMetaTb.VerticalAlignment = VerticalAlignment.Bottom;
+            _heroMetaTb.Margin = new Thickness(8, 0, 0, 3);
+            DockPanel.SetDock(_heroMetaTb, Dock.Right);
+            heroTop.Children.Add(_heroMetaTb);
+
+            _heroSizeTb = new TextBlock
+            {
+                Text = "...",
+                FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"),
+                FontSize = 23,
+                FontWeight = FontWeights.Bold,
+                Foreground = theme.Accent,
+                LineHeight = 27,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight
+            };
+            heroTop.Children.Add(_heroSizeTb);
+            heroStack.Children.Add(heroTop);
+
+            _statusTb = UiHelpers.CreateText(L.T("Menghapus permanen (melewati file aktif & symlink dengan aman).", "Deletes permanently (safely skips locked files & symlinks)."), 10.2, theme.TextSecondary);
+            _statusTb.TextWrapping = TextWrapping.Wrap;
+            _statusTb.Margin = new Thickness(0, 3, 0, 0);
+            heroStack.Children.Add(_statusTb);
+
+            _progressTrack = new Border
+            {
+                Height = 3.5,
+                CornerRadius = new CornerRadius(2),
+                Background = theme.Separator,
+                ClipToBounds = true,
+                Margin = new Thickness(0, 8, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            _progressShift = new TranslateTransform(0, 0);
+            var progressBar = new Border
+            {
+                Height = 3.5,
+                Width = 96,
+                CornerRadius = new CornerRadius(2),
+                Background = theme.Accent,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                RenderTransform = _progressShift
+            };
+            _progressTrack.Child = progressBar;
+            heroStack.Children.Add(_progressTrack);
+
+            root.Children.Add(new Border
+            {
+                Background = theme.PillBg,
+                BorderBrush = theme.BorderStroke,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 0, 0, 8),
+                Child = heroStack
+            });
+
+            // Quick Select Preset Bar (Safe | + Recycle Bin | All | None)
+            var presetGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            string[] presetLabels = {
+                L.T("Aman", "Safe"),
+                L.T("+ Recycle", "+ Recycle"),
+                L.T("Semua", "All"),
+                L.T("Kosong", "None")
+            };
+            for (int pi = 0; pi < presetLabels.Length; pi++)
+            {
+                if (pi > 0) presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+                presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                int mode = pi;
+                var pb = CreateActionButton(presetLabels[pi], () => ApplyQuickPreset(mode), false);
+                pb.FontSize = 10.5;
+                pb.Padding = new Thickness(4, 4, 4, 4);
+                Grid.SetColumn(pb, pi * 2);
+                presetGrid.Children.Add(pb);
+            }
+            root.Children.Add(presetGrid);
+
+            // Adaptive scrollable category list (safe on 1280x720 @ 150% DPI!)
+            var curMon = MonitorManager.GetScreenFromCursor();
+            double monH = curMon != null ? curMon.HeightDip : SystemParameters.PrimaryScreenHeight;
+            double maxListH = Math.Max(180, Math.Min(275, monH - 350));
+
+            _catListPanel = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
+            var scroller = new SmoothScrollViewer
+            {
+                MaxHeight = maxListH,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = _catListPanel
+            };
+            root.Children.Add(scroller);
+
+            // Footer buttons
+            var btnGrid = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _cleanBtn = CreateActionButton(L.T("Memindai...", "Scanning..."), RunCleanAsync, true);
+            _cleanBtn.FontWeight = FontWeights.SemiBold;
+            _cleanBtn.Padding = new Thickness(12, 8, 12, 8);
+            _cleanBtn.IsEnabled = false;
+
+            _rescanBtn = CreateActionButton(L.T("Pindai Ulang", "Rescan"), StartScanAsync, false);
+            _rescanBtn.Padding = new Thickness(11, 8, 11, 8);
+
+            Grid.SetColumn(_cleanBtn, 0);
+            Grid.SetColumn(_rescanBtn, 2);
+            btnGrid.Children.Add(_cleanBtn);
+            btnGrid.Children.Add(_rescanBtn);
+            root.Children.Add(btnGrid);
+
+            RootBorder.Child = root;
+
+            _categories = JunkCleaner.GetCategories();
+            RenderCategories(true);
+            Loaded += (s, e) => StartScanAsync();
+        }
+
+        private void SetProgressActive(bool active)
+        {
+            if (active)
+            {
+                _progressTrack.Visibility = Visibility.Visible;
+                var anim = new DoubleAnimation(-96, 350, TimeSpan.FromSeconds(1.05)) { RepeatBehavior = RepeatBehavior.Forever };
+                _progressShift.BeginAnimation(TranslateTransform.XProperty, anim);
+            }
+            else
+            {
+                _progressShift.BeginAnimation(TranslateTransform.XProperty, null);
+                _progressTrack.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void ApplyQuickPreset(int mode)
+        {
+            if (_busy) return;
+            foreach (var cat in _categories)
+            {
+                CheckBox cb;
+                if (!_checks.TryGetValue(cat.Id, out cb)) continue;
+                if (mode == 0) cb.IsChecked = cat.DefaultEnabled;
+                else if (mode == 1) cb.IsChecked = cat.DefaultEnabled || cat.IsVirtualRecycleBin;
+                else if (mode == 2) cb.IsChecked = true;
+                else cb.IsChecked = false;
+            }
+            UpdateSelectedSummary();
+        }
+
+        private async void StartScanAsync()
+        {
+            if (_busy) return;
+            _busy = true;
+            _cleanBtn.IsEnabled = false;
+            _rescanBtn.IsEnabled = false;
+            _cleanBtn.Content = L.T("Memindai...", "Scanning...");
+            _heroSizeTb.Text = "...";
+            _heroSizeTb.Foreground = Theme.Accent;
+            _heroMetaTb.Text = L.T("Memindai folder...", "Scanning folders...");
+            SetProgressActive(true);
+
+            try
+            {
+                _categories = await JunkCleaner.ScanAllAsync();
+                RenderCategories(false);
+            }
+            catch (Exception ex)
+            {
+                _heroSizeTb.Text = L.T("Gagal", "Error");
+                _heroSizeTb.Foreground = AuraTheme.BrushFromHex("#F87171");
+                _statusTb.Text = L.T("Gagal memindai: ", "Scan failed: ") + ex.Message;
+            }
+            finally
+            {
+                SetProgressActive(false);
+                _busy = false;
+                _rescanBtn.IsEnabled = true;
+                UpdateSelectedSummary();
+            }
+        }
+
+        private void RenderCategories(bool scanningPlaceholder)
+        {
+            var prevChecked = new Dictionary<string, bool>();
+            foreach (var kv in _checks)
+                prevChecked[kv.Key] = kv.Value.IsChecked == true;
+            _checks.Clear();
+            _catListPanel.Children.Clear();
+
+            long maxCatBytes = 1;
+            if (!scanningPlaceholder)
+            {
+                foreach (var c in _categories)
+                    if (c.ScannedBytes > maxCatBytes) maxCatBytes = c.ScannedBytes;
+            }
+
+            var safeCats = _categories.Where(c => !c.IsOptional).ToList();
+            var optCats = _categories.Where(c => c.IsOptional).ToList();
+
+            AddGroupHeader(L.T("PEMBERSIHAN AMAN (TANPA ADMIN)", "SAFE QUICK CLEAN (NO ADMIN)"), Theme.Accent, false);
+            foreach (var cat in safeCats)
+                _catListPanel.Children.Add(BuildCategoryCard(cat, prevChecked, scanningPlaceholder, maxCatBytes));
+
+            if (optCats.Count > 0)
+            {
+                AddGroupHeader(L.T("OPSIONAL & LANJUTAN", "OPTIONAL & ADVANCED"), Theme.TextSecondary, true);
+                foreach (var cat in optCats)
+                    _catListPanel.Children.Add(BuildCategoryCard(cat, prevChecked, scanningPlaceholder, maxCatBytes));
+            }
+
+            if (!scanningPlaceholder) UpdateSelectedSummary();
+        }
+
+        private void AddGroupHeader(string text, Brush color, bool addTopMargin)
+        {
+            var tb = UiHelpers.CreateText(text, 9.6, color, FontWeights.Bold);
+            tb.Margin = new Thickness(3, addTopMargin ? 7 : 1, 0, 4);
+            _catListPanel.Children.Add(tb);
+        }
+
+        private Border BuildCategoryCard(JunkCategoryInfo cat, Dictionary<string, bool> prevChecked, bool scanningPlaceholder, long maxCatBytes)
+        {
+            bool isChecked = prevChecked.ContainsKey(cat.Id) ? prevChecked[cat.Id] : cat.DefaultEnabled;
+
+            var cardBody = new StackPanel();
+            var row = new DockPanel();
+
+            string sizeStr = scanningPlaceholder
+                ? "..."
+                : (cat.NeedsElevationToScan
+                    ? "Admin"
+                    : (cat.ScannedFiles > 0 ? JunkCleaner.FormatSize(cat.ScannedBytes) : L.T("Bersih", "Clean")));
+
+            Brush sizeBrush = Theme.TextSecondary;
+            if (!scanningPlaceholder)
+            {
+                if (cat.NeedsElevationToScan) sizeBrush = Theme.Accent;
+                else if (cat.ScannedBytes >= 250L * 1024 * 1024) sizeBrush = AuraTheme.BrushFromHex("#F87171");
+                else if (cat.ScannedBytes >= 50L * 1024 * 1024) sizeBrush = AuraTheme.BrushFromHex("#FBBF24");
+                else if (cat.ScannedFiles == 0) sizeBrush = AuraTheme.BrushFromHex("#34D399");
+            }
+
+            var sizeTb = UiHelpers.CreateText(sizeStr, 11, sizeBrush, FontWeights.SemiBold);
+            sizeTb.VerticalAlignment = VerticalAlignment.Center;
+            sizeTb.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(sizeTb, Dock.Right);
+            row.Children.Add(sizeTb);
+
+            var cb = new CheckBox
+            {
+                IsChecked = isChecked,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            cb.Checked += (s, e) => UpdateSelectedSummary();
+            cb.Unchecked += (s, e) => UpdateSelectedSummary();
+            _checks[cat.Id] = cb;
+            DockPanel.SetDock(cb, Dock.Left);
+            row.Children.Add(cb);
+
+            var txtStack = new StackPanel();
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            titleRow.Children.Add(UiHelpers.CreateText(cat.Name, 11.4, Theme.TextPrimary, FontWeights.SemiBold));
+            if (cat.RequiresAdmin)
+            {
+                titleRow.Children.Add(new Border
+                {
+                    Background = Theme.AccentSoft,
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(5, 0.5, 5, 1),
+                    Margin = new Thickness(6, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = UiHelpers.CreateText("UAC", 8.8, Theme.Accent, FontWeights.Bold)
+                });
+            }
+            txtStack.Children.Add(titleRow);
+
+            string sub = (scanningPlaceholder || cat.NeedsElevationToScan)
+                ? cat.Description
+                : (cat.ScannedFiles > 0 ? (cat.ScannedFiles + (L.IsEn ? " items · " : " item · ") + cat.Description) : cat.Description);
+            var subTb = UiHelpers.CreateText(sub, 9.7, Theme.TextSecondary);
+            subTb.TextTrimming = TextTrimming.CharacterEllipsis;
+            txtStack.Children.Add(subTb);
+            row.Children.Add(txtStack);
+            cardBody.Children.Add(row);
+
+            // Subtle size-impact bar when category has reclaimable files
+            if (!scanningPlaceholder && !cat.NeedsElevationToScan && cat.ScannedBytes > 0)
+            {
+                double ratio = Math.Max(0.04, Math.Min(1.0, (double)cat.ScannedBytes / maxCatBytes));
+                var impactTrack = new Border
+                {
+                    Height = 2.5,
+                    CornerRadius = new CornerRadius(1.5),
+                    Background = Theme.Separator,
+                    Margin = new Thickness(24, 5, 0, 0),
+                    ClipToBounds = true
+                };
+                impactTrack.Child = new Border
+                {
+                    Height = 2.5,
+                    CornerRadius = new CornerRadius(1.5),
+                    Background = sizeBrush == Theme.TextSecondary ? Theme.Accent : sizeBrush,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Width = Math.Round(ratio * 288.0)
+                };
+                cardBody.Children.Add(impactTrack);
+            }
+
+            var card = new Border
+            {
+                Background = Theme.PillBg,
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(9, 7, 10, 7),
+                Margin = new Thickness(0, 0, 0, 5),
+                Cursor = Cursors.Hand,
+                Child = cardBody
+            };
+            card.MouseEnter += (s, e) => card.Background = Theme.PillHoverBg;
+            card.MouseLeave += (s, e) => card.Background = Theme.PillBg;
+            card.MouseLeftButtonUp += (s, e) =>
+            {
+                if (e.OriginalSource is CheckBox) return;
+                cb.IsChecked = !(cb.IsChecked == true);
+            };
+            return card;
+        }
+
+        private void UpdateSelectedSummary()
+        {
+            if (_busy) return;
+            long bytes = 0;
+            int files = 0;
+            int selectedCount = 0;
+            int adminSelected = 0;
+            foreach (var cat in _categories)
+            {
+                CheckBox cb;
+                if (_checks.TryGetValue(cat.Id, out cb) && cb.IsChecked == true)
+                {
+                    selectedCount++;
+                    bytes += cat.ScannedBytes;
+                    files += cat.ScannedFiles;
+                    if (cat.RequiresAdmin || cat.NeedsElevationToScan) adminSelected++;
+                }
+            }
+
+            bool hasWork = bytes > 0 || files > 0 || adminSelected > 0;
+            if (selectedCount == 0)
+            {
+                _heroSizeTb.Text = "0 B";
+                _heroSizeTb.Foreground = Theme.TextSecondary;
+                _heroMetaTb.Text = L.T("Tidak ada yang dipilih", "Nothing selected");
+                _cleanBtn.Content = L.T("Pilih Kategori Dulu", "Select a Category");
+                _cleanBtn.IsEnabled = false;
+                return;
+            }
+
+            if (!hasWork)
+            {
+                _heroSizeTb.Text = L.T("Bersih", "Clean");
+                _heroSizeTb.Foreground = AuraTheme.BrushFromHex("#34D399");
+                _heroMetaTb.Text = L.T("0 file siap hapus", "0 files to clean");
+                _cleanBtn.Content = L.T("✓ Sudah Bersih", "✓ Already Clean");
+                _cleanBtn.IsEnabled = false;
+                return;
+            }
+
+            string sizeFmt = JunkCleaner.FormatSize(bytes);
+            _heroSizeTb.Text = bytes > 0 ? sizeFmt : L.T("Siap (Admin)", "Ready (Admin)");
+            _heroSizeTb.Foreground = bytes >= 250L * 1024 * 1024 ? AuraTheme.BrushFromHex("#F87171")
+                                   : bytes >= 50L * 1024 * 1024 ? AuraTheme.BrushFromHex("#FBBF24")
+                                   : Theme.Accent;
+
+            string adminSuffix = adminSelected > 0 ? (" · +" + adminSelected + " Admin") : "";
+            _heroMetaTb.Text = files + (L.IsEn ? " files" : " file") + adminSuffix;
+            _cleanBtn.Content = adminSelected > 0
+                ? (bytes > 0 ? L.Format("Hapus {0} (Admin)", "Clean {0} (Admin)", sizeFmt) : L.T("Bersihkan (Admin UAC)", "Clean (Admin UAC)"))
+                : L.Format("Hapus {0} Sekarang", "Clean {0} Now", sizeFmt);
+            _cleanBtn.IsEnabled = true;
+        }
+
+        private async void RunCleanAsync()
+        {
+            if (_busy) return;
+            var ids = new List<string>();
+            foreach (var kv in _checks)
+            {
+                if (kv.Value.IsChecked == true) ids.Add(kv.Key);
+            }
+            if (ids.Count == 0)
+            {
+                _statusTb.Text = L.T("Pilih minimal satu kategori terlebih dahulu.", "Select at least one category first.");
+                return;
+            }
+
+            _busy = true;
+            SuspendAutoClose = true;
+            _cleanBtn.IsEnabled = false;
+            _rescanBtn.IsEnabled = false;
+            _cleanBtn.Content = L.T("Membersihkan...", "Cleaning...");
+            _heroMetaTb.Text = L.T("Menghapus permanen...", "Cleaning permanently...");
+            _heroSizeTb.Foreground = Theme.Accent;
+            SetProgressActive(true);
+
+            bool cleanSucceeded = false;
+            try
+            {
+                var res = await JunkCleaner.CleanCategoriesAsync(ids, true);
+                string freed = JunkCleaner.FormatSize(res.DeletedBytes);
+                string note = res.SkippedInUse > 0
+                    ? L.Format("{0} file sedang dipakai aplikasi dilewati dengan aman.", "{0} files in use by running apps were safely skipped.", res.SkippedInUse)
+                    : L.T("Semua sampah terpilih berhasil dibersihkan.", "All selected junk items were cleanly removed.");
+                if (res.ElevationCancelled)
+                    note += L.T(" (Izin Admin dibatalkan — folder Admin dilewati)", " (Admin prompt cancelled — Admin folders skipped)");
+                _statusTb.Text = note;
+
+                if (_onToast != null)
+                    _onToast("✓ " + freed + L.T(" sampah dibersihkan (", " junk cleaned (") + res.DeletedFiles + (L.IsEn ? " files)" : " file)"));
+                if (_onCleaned != null)
+                    _onCleaned();
+
+                _categories = await JunkCleaner.ScanAllAsync();
+                RenderCategories(false);
+                _busy = false;
+                UpdateSelectedSummary();
+                _heroSizeTb.Foreground = AuraTheme.BrushFromHex("#34D399");
+                _heroSizeTb.Text = "✓ " + freed;
+                _heroMetaTb.Text = L.Format("Selesai · {0} file dihapus", "Done · {0} files removed", res.DeletedFiles);
+                cleanSucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                _heroSizeTb.Foreground = AuraTheme.BrushFromHex("#F87171");
+                _heroSizeTb.Text = L.T("Gagal", "Failed");
+                _statusTb.Text = L.T("Gagal membersihkan: ", "Cleanup failed: ") + ex.Message;
+            }
+            finally
+            {
+                SetProgressActive(false);
+                _busy = false;
+                _rescanBtn.IsEnabled = true;
+                SuspendAutoClose = false;
+                if (!cleanSucceeded) UpdateSelectedSummary();
+                try { Activate(); } catch { }
+            }
+        }
+    }
 }

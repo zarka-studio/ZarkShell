@@ -37,6 +37,7 @@ namespace AuraBar
         public bool PerMonitorWindowFilter { get; set; }
         public string HudMonitorTarget { get; set; } // "Primary", "FollowBar", "Monitor:<DeviceName>"
         public string Theme { get; set; }
+        public string CardFrameStyle { get; set; } // "None", "OrnamentalGold", "CyberHud", "MinimalGlow"
         public string AccentName { get; set; }
         public string AccentHex { get; set; }
         public int CornerRadiusPercent { get; set; } // 0..100
@@ -113,7 +114,8 @@ namespace AuraBar
             BarMonitorMode = "All";
             PerMonitorWindowFilter = false;
             HudMonitorTarget = "Primary";
-            Theme = "DarkGlass";
+            Theme = "LiquidGlass";
+            CardFrameStyle = "None";
             AccentName = "Auto";
             AccentHex = "#DC4C3E";
             CornerRadiusPercent = 100;
@@ -277,7 +279,8 @@ namespace AuraBar
                     cfg.BarMonitorMode = NormalizeBarMonitorMode(cfg.BarMonitorMode);
                     cfg.HudMonitorTarget = NormalizeHudMonitorTarget(cfg.HudMonitorTarget);
                     cfg.HudLayoutPreset = NormalizeHudLayoutPreset(cfg.HudLayoutPreset);
-                    if (string.IsNullOrEmpty(cfg.Theme)) cfg.Theme = "DarkGlass";
+                    cfg.Theme = NormalizeTheme(cfg.Theme);
+                    cfg.CardFrameStyle = NormalizeCardFrameStyle(cfg.CardFrameStyle);
                     if (string.IsNullOrEmpty(cfg.AccentHex)) { cfg.AccentName = "Auto"; cfg.AccentHex = "#DC4C3E"; }
                     cfg.WallpaperFitMode = NormalizeWallpaperFitMode(cfg.WallpaperFitMode);
                     if (!json.Contains("\"CornerRadiusPercent\"")) cfg.CornerRadiusPercent = 100;
@@ -470,6 +473,54 @@ namespace AuraBar
             }
         }
 
+        public static string NormalizeTheme(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return "LiquidGlass";
+            switch (id.Trim().ToLowerInvariant())
+            {
+                case "liquidglass":
+                case "darkglass":
+                case "liquidclear":
+                case "lightglass":
+                case "midnightaura":
+                    return "LiquidGlass";
+                case "obsidianmatte":
+                case "oledpitch":
+                case "catppuccinmocha":
+                case "nordfrost":
+                    return "ObsidianMatte";
+                case "warmpaper":
+                    return "WarmPaper";
+                case "cyberneon":
+                    return "CyberNeon";
+                default:
+                    return "LiquidGlass";
+            }
+        }
+
+        public static string NormalizeCardFrameStyle(string style)
+        {
+            if (string.IsNullOrWhiteSpace(style)) return "None";
+            switch (style.Trim().ToLowerInvariant())
+            {
+                case "ornamentalgold":
+                case "gold":
+                case "ornamental":
+                case "nusantara":
+                    return "OrnamentalGold";
+                case "cyberhud":
+                case "cyber":
+                case "tech":
+                    return "CyberHud";
+                case "minimalglow":
+                case "minimal":
+                case "glow":
+                    return "MinimalGlow";
+                default:
+                    return "None";
+            }
+        }
+
         public static void Save(AppConfig cfg)
         {
             if (cfg == null) return;
@@ -573,7 +624,8 @@ namespace AuraBar
                 targetCfg.BarMonitorMode = NormalizeBarMonitorMode(loaded.BarMonitorMode);
                 targetCfg.PerMonitorWindowFilter = loaded.PerMonitorWindowFilter;
                 targetCfg.HudMonitorTarget = NormalizeHudMonitorTarget(loaded.HudMonitorTarget);
-                targetCfg.Theme = loaded.Theme;
+                targetCfg.Theme = NormalizeTheme(loaded.Theme);
+                targetCfg.CardFrameStyle = NormalizeCardFrameStyle(loaded.CardFrameStyle);
                 targetCfg.AccentName = loaded.AccentName ?? "Auto";
                 targetCfg.AccentHex = string.IsNullOrEmpty(loaded.AccentHex) ? "#3B82F6" : loaded.AccentHex;
                 targetCfg.CornerRadiusPercent = Math.Max(0, Math.Min(100, loaded.CornerRadiusPercent));

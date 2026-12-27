@@ -1093,6 +1093,76 @@ namespace AuraBar
             keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
         }
 
+        private const uint PROCESS_QUERY_INFORMATION = 0x0400;
+        private const uint PROCESS_SET_QUOTA = 0x0100;
+        private static readonly object _ramOptLock = new object();
+        private static DateTime _lastRamOptUtc = DateTime.MinValue;
+
+        public class RamOptimizeResult
+        {
+            public int FreedMB { get; set; }
+            public int BeforePercent { get; set; }
+            public int AfterPercent { get; set; }
+            public bool CooldownSkipped { get; set; }
+        }
+
+        /// <summary>
+        /// Safely trims unused background working-set pages across accessible user processes + ZarkaShell itself.
+        /// Never terminates or harms any running app; enforces a 3-second cooldown to prevent accidental spam.
+        /// </summary>
+        public static RamOptimizeResult OptimizeSystemRam()
+        {
+            var res = new RamOptimizeResult();
+            lock (_ramOptLock)
+            {
+                var m1 = new MEMORYSTATUSEX();
+                long availBefore = 0;
+                if (GlobalMemoryStatusEx(m1))
+                {
+                    availBefore = (long)m1.ullAvailPhys;
+                    res.BeforePercent = (int)m1.dwMemoryLoad;
+                    res.AfterPercent = res.BeforePercent;
+                }
+
+                if ((DateTime.UtcNow - _lastRamOptUtc).TotalSeconds < 3.0)
+                {
+                    res.CooldownSkipped = true;
+                    return res;
+                }
+                _lastRamOptUtc = DateTime.UtcNow;
+
+                try
+                {
+                    foreach (var p in Process.GetProcesses())
+                    {
+                        try
+                        {
+                            if (p.SessionId == 0) continue; // skip system services
+                            IntPtr h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA, false, (uint)p.Id);
+                            if (h != IntPtr.Zero)
+                            {
+                                try { EmptyWorkingSet(h); }
+                                finally { CloseHandle(h); }
+                            }
+                        }
+                        catch { }
+                        finally { try { p.Dispose(); } catch { } }
+                    }
+                    TrimMemory();
+
+                    var m2 = new MEMORYSTATUSEX();
+                    if (GlobalMemoryStatusEx(m2) && availBefore > 0)
+                    {
+                        long delta = (long)m2.ullAvailPhys - availBefore;
+                        res.FreedMB = Math.Max(0, (int)Math.Round(delta / (1024.0 * 1024.0)));
+                        res.AfterPercent = (int)m2.dwMemoryLoad;
+                    }
+                }
+                catch { }
+            }
+            return res;
+        }
+
         public static bool IsFullscreenAppActive(IntPtr ownHwnd, Rectangle? targetMonitorBounds = null)
         {
             try

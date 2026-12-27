@@ -31,6 +31,9 @@ namespace AuraBar
         public Brush HudCardBorder { get; set; }
         public Brush HudTrackBg { get; set; }
 
+        /// <summary>Updated from wallpaper brightness analysis so LiquidGlass adapts seamlessly to bright vs dark wallpapers.</summary>
+        public static volatile bool IsLightWallpaperHint = false;
+
         public static readonly Dictionary<string, string> NamedAccents = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             { "blue", "#3B82F6" },
@@ -67,34 +70,34 @@ namespace AuraBar
             var accentSoft = new SolidColorBrush(Color.FromArgb(52, accColor.R, accColor.G, accColor.B)); accentSoft.Freeze();
             var accentGlow = new SolidColorBrush(Color.FromArgb(100, accColor.R, accColor.G, accColor.B)); accentGlow.Freeze();
 
-            string tid = string.IsNullOrEmpty(id) ? "DarkGlass" : id;
+            string tid = ConfigManager.NormalizeTheme(id);
 
-            // --- NON-GLASS SOLID / MATTE / DEVELOPER / NEON THEMES (0% blur overhead, razor-sharp legibility!) ---
-            if (tid == "OledPitch")
+            // --- 4 CURATED SIGNATURE STYLES: LiquidGlass (Adaptive), ObsidianMatte, WarmPaper, CyberNeon ---
+            if (tid == "ObsidianMatte")
             {
                 return new AuraTheme
                 {
                     Id = tid,
-                    DisplayName = "OLED Pitch",
+                    DisplayName = "Obsidian Matte",
                     IsDark = true,
                     UseGlassBackdrop = false,
                     BorderWidth = 1.0,
-                    BarBackground = BrushFromHex("#F5090B10"),
-                    FlyoutTint = BrushFromHex("#FA0A0C12"),
-                    PillBg = BrushFromHex("#FF141822"),
-                    PillHoverBg = BrushFromHex("#FF1E2433"),
+                    BarBackground = BrushFromHex("#F50A0D14"),
+                    FlyoutTint = BrushFromHex("#FA0B0E16"),
+                    PillBg = BrushFromHex("#FF151924"),
+                    PillHoverBg = BrushFromHex("#FF202636"),
                     PillActiveBg = accentSoft,
-                    BorderStroke = BrushFromHex("#FF232938"),
+                    BorderStroke = BrushFromHex("#FF262D40"),
                     TextPrimary = BrushFromHex("#F8FAFC"),
                     TextSecondary = BrushFromHex("#94A3B8"),
                     AccentColor = accColor,
                     Accent = accentBrush,
                     AccentSoft = accentSoft,
                     AccentGlow = accentGlow,
-                    Separator = BrushFromHex("#FF222836"),
-                    HudCardBg = BrushFromHex("#EE0B0E15"),
-                    HudCardBorder = BrushFromHex("#FF222838"),
-                    HudTrackBg = BrushFromHex("#FF1A202E")
+                    Separator = BrushFromHex("#FF222838"),
+                    HudCardBg = BrushFromHex("#EE0C0F18"),
+                    HudCardBorder = BrushFromHex("#FF242B3E"),
+                    HudTrackBg = BrushFromHex("#FF1B2130")
                 };
             }
             if (tid == "WarmPaper")
@@ -122,60 +125,6 @@ namespace AuraBar
                     HudCardBg = BrushFromHex("#F2F5F0E6"),
                     HudCardBorder = BrushFromHex("#FFD5CBB8"),
                     HudTrackBg = BrushFromHex("#FFE3DAC8")
-                };
-            }
-            if (tid == "CatppuccinMocha")
-            {
-                return new AuraTheme
-                {
-                    Id = tid,
-                    DisplayName = "Catppuccin",
-                    IsDark = true,
-                    UseGlassBackdrop = false,
-                    BorderWidth = 1.1,
-                    BarBackground = BrushFromHex("#F71E1E2E"),
-                    FlyoutTint = BrushFromHex("#FA1E1E2E"),
-                    PillBg = BrushFromHex("#FF313244"),
-                    PillHoverBg = BrushFromHex("#FF45475A"),
-                    PillActiveBg = accentSoft,
-                    BorderStroke = BrushFromHex("#FF45475A"),
-                    TextPrimary = BrushFromHex("#CDD6F4"),
-                    TextSecondary = BrushFromHex("#A6ADC8"),
-                    AccentColor = accColor,
-                    Accent = accentBrush,
-                    AccentSoft = accentSoft,
-                    AccentGlow = accentGlow,
-                    Separator = BrushFromHex("#FF45475A"),
-                    HudCardBg = BrushFromHex("#F01E1E2E"),
-                    HudCardBorder = BrushFromHex("#FF45475A"),
-                    HudTrackBg = BrushFromHex("#FF313244")
-                };
-            }
-            if (tid == "NordFrost")
-            {
-                return new AuraTheme
-                {
-                    Id = tid,
-                    DisplayName = "Nord Frost",
-                    IsDark = true,
-                    UseGlassBackdrop = false,
-                    BorderWidth = 1.1,
-                    BarBackground = BrushFromHex("#F72E3440"),
-                    FlyoutTint = BrushFromHex("#FA2E3440"),
-                    PillBg = BrushFromHex("#FF3B4252"),
-                    PillHoverBg = BrushFromHex("#FF434C5E"),
-                    PillActiveBg = accentSoft,
-                    BorderStroke = BrushFromHex("#FF4C566A"),
-                    TextPrimary = BrushFromHex("#ECEFF4"),
-                    TextSecondary = BrushFromHex("#D8DEE9"),
-                    AccentColor = accColor,
-                    Accent = accentBrush,
-                    AccentSoft = accentSoft,
-                    AccentGlow = accentGlow,
-                    Separator = BrushFromHex("#FF4C566A"),
-                    HudCardBg = BrushFromHex("#F02E3440"),
-                    HudCardBorder = BrushFromHex("#FF4C566A"),
-                    HudTrackBg = BrushFromHex("#FF3B4252")
                 };
             }
             if (tid == "CyberNeon")
@@ -208,10 +157,9 @@ namespace AuraBar
                 };
             }
 
-            // --- GLASS THEMES (DarkGlass, LiquidClear, LightGlass, MidnightAura) ---
-            bool isLight = (tid == "LightGlass");
+            // --- LIQUID GLASS (Single Adaptive Glass Theme — automatically adapts to light vs dark wallpapers!) ---
+            bool isLight = IsLightWallpaperHint;
             int clampedOp = Math.Max(10, Math.Min(95, opacityPercent));
-            if (tid == "LiquidClear") clampedOp = Math.Max(10, (int)Math.Round(clampedOp * 0.65));
 
             byte aTop = (byte)Math.Round(255.0 * (clampedOp / 100.0));
             byte aBot = (byte)Math.Min(245, Math.Round(255.0 * ((clampedOp + 10) / 100.0)));
@@ -222,15 +170,6 @@ namespace AuraBar
                 var lg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
                 lg.GradientStops.Add(new GradientStop(Color.FromArgb(aTop, 250, 252, 255), 0.0));
                 lg.GradientStops.Add(new GradientStop(Color.FromArgb(aBot, 232, 240, 252), 1.0));
-                lg.Freeze();
-                barBg = lg;
-            }
-            else if (tid == "MidnightAura")
-            {
-                var lg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-                lg.GradientStops.Add(new GradientStop(Color.FromArgb(aTop, 20, 14, 42), 0.0));
-                lg.GradientStops.Add(new GradientStop(Color.FromArgb(aBot, 32, 18, 58), 0.5));
-                lg.GradientStops.Add(new GradientStop(Color.FromArgb(aTop, 14, 18, 40), 1.0));
                 lg.Freeze();
                 barBg = lg;
             }
@@ -250,8 +189,8 @@ namespace AuraBar
 
             return new AuraTheme
             {
-                Id = tid,
-                DisplayName = tid,
+                Id = "LiquidGlass",
+                DisplayName = "Liquid Glass",
                 IsDark = !isLight,
                 UseGlassBackdrop = true,
                 BorderWidth = 1.1,

@@ -1418,7 +1418,7 @@ namespace AuraBar
 
                 _statsPill = UiHelpers.CreatePill(_theme, dualGrid, null, () =>
                 {
-                    OpenFlyout(new SystemStatsFlyout(_theme, _monitor, _cfg), GetAnchorX(_statsPill));
+                    OpenFlyout(new SystemStatsFlyout(_theme, _monitor, _cfg, () => OpenJunkCleanerFlyout(GetAnchorX(_statsPill))), GetAnchorX(_statsPill));
                 }, null, null, new Thickness(9, 2, 9, 2), Math.Max(6, radius - 6));
                 _statsPill.MinHeight = Math.Max(30, dockH - 12);
                 _statsPill.MouseEnter += (s, e) =>
@@ -1764,6 +1764,18 @@ namespace AuraBar
             barGrid.Children.Add(rightPanel);
 
             dockLayers.Children.Add(barGrid);
+            string dockFrameStyle = ConfigManager.NormalizeCardFrameStyle(_cfg != null ? _cfg.CardFrameStyle : "None");
+            if (dockFrameStyle != "None")
+            {
+                dockLayers.Children.Add(new OrnamentalFrameOverlay
+                {
+                    FrameStyle = dockFrameStyle,
+                    AccentColor = _theme.AccentColor,
+                    IsCapsule = true,
+                    CornerRadius = radius,
+                    IsLightSurface = !_theme.IsDark
+                });
+            }
             _dockBorder.Child = dockLayers;
             outerGrid.Children.Add(_dockBorder);
             Content = outerGrid;
@@ -3161,6 +3173,16 @@ namespace AuraBar
             flyout.ShowNearAnchor(targetBar ?? this, anchorX, forceBarAtTop ?? (_cfg.Position == "Top"));
         }
 
+        private void OpenJunkCleanerFlyout(double anchorX)
+        {
+            OpenFlyout(new JunkCleanerFlyout(_theme, ShowToast, () =>
+            {
+                _monitor.UpdateMetrics();
+                UpdateMetricsUi();
+                if (_desktopWidget != null) _desktopWidget.RefreshShortcutsExternal();
+            }), anchorX);
+        }
+
         private void OpenCommandPalette(double anchorX)
         {
             OpenCommandPaletteOnBar(this, anchorX);
@@ -3182,6 +3204,7 @@ namespace AuraBar
                 () => OpenFlyoutOnBar(bar, new VolumeMixerFlyout(_theme, UpdateMetricsUi), bar.Left + 160),
                 () => OpenFlyoutOnBar(bar, new PrayerTimesFlyout(_theme, _monitor, _cfg, () => _monitor.RefreshPrayerTimesIfNeeded(_cfg.WeatherCity, true)), bar.Left + bar.Width / 2.0),
                 () => CheckUpdatesBackgroundAsync(true),
+                () => OpenFlyoutOnBar(bar, new JunkCleanerFlyout(_theme, ShowToast, () => { _monitor.UpdateMetrics(); UpdateMetricsUi(); if (_desktopWidget != null) _desktopWidget.RefreshShortcutsExternal(); }), bar.Left + 260),
                 () => OpenFlyoutOnBar(bar, new FileShelfFlyout(_theme, _fileShelfItems, ShowToast, () =>
                 {
                     if (_shelfDot != null) _shelfDot.Visibility = _fileShelfItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -3281,13 +3304,14 @@ namespace AuraBar
                             },
                             () => OpenFlyout(new WeatherForecastFlyout(_theme, _cfg, _monitor, ShowToast, UpdateWeatherUi), GetMouseAnchorX()),
                             () => OpenFlyout(new CalendarAgendaFlyout(_theme, _cfg), GetMouseAnchorX()),
-                            () => OpenFlyout(new SystemStatsFlyout(_theme, _monitor, _cfg), GetMouseAnchorX()),
+                            () => OpenFlyout(new SystemStatsFlyout(_theme, _monitor, _cfg, () => OpenJunkCleanerFlyout(_statsPill != null ? GetAnchorX(_statsPill) : GetMouseAnchorX())), GetMouseAnchorX()),
                             () => OpenTimerFlyout(GetMouseAnchorX()),
                             GetFormattedTimerText,
                             () => _timerRunning,
                             () => { _timerRunning = !_timerRunning; UpdateTimerCardText(); },
                             msg => { RefreshActiveWindows(true); ShowToast(msg); },
-                            () => { ApplyAllSettings(); ShowToast(L.T("Bahasa diubah ke Indonesia", "Language switched to English")); });
+                            msg => { _monitor.UpdateMetrics(); UpdateMetricsUi(); ShowToast(msg); },
+                            msg => { ApplyAllSettings(); if (!string.IsNullOrEmpty(msg)) ShowToast(msg); });
                         _desktopWidget.SetOwnerBarHwnd(new WindowInteropHelper(this).Handle, _barMonitor);
                         _desktopWidget.Show();
                     }
@@ -3316,25 +3340,13 @@ namespace AuraBar
             {
                 int hr = DateTime.Now.Hour;
                 bool isDay = (hr >= 6 && hr < 18);
-                string targetId = isDay ? "mist" : "obsidian";
-                StudioThemePreset target = null;
-                foreach (var p in WallpaperStudio.Presets)
-                {
-                    if (p.Id == targetId) { target = p; break; }
-                }
-                if (target == null) return;
-                if (string.Equals(_cfg.Theme, target.BarTheme, StringComparison.OrdinalIgnoreCase)) return;
+                string targetTheme = isDay ? "WarmPaper" : "LiquidGlass";
+                if (string.Equals(_cfg.Theme, targetTheme, StringComparison.OrdinalIgnoreCase)) return;
 
-                string wpPath = WallpaperStudio.EnsurePresetWallpaperFile(target.Id);
-                WallpaperStudio.ApplyWallpaperEverywhere(wpPath, _cfg.WallpaperFitMode);
-                _cfg.Theme = target.BarTheme;
-                _cfg.AccentName = target.Name;
-                _cfg.AccentHex = target.AccentHex;
-                _cfg.OpacityPercent = target.OpacityPercent;
-                _cfg.AutoSyncWallpaperAccent = false;
+                _cfg.Theme = targetTheme;
                 ConfigManager.Save(_cfg);
                 ApplyAllSettings();
-                ShowToast(isDay ? "☀️ Auto Tema Siang: Soft Mist Light" : "🌙 Auto Tema Malam: Obsidian Matte");
+                ShowToast(isDay ? L.T("☀️ Auto Tema Siang: Warm Paper", "☀️ Auto Day Theme: Warm Paper") : L.T("🌙 Auto Tema Malam: Liquid Glass", "🌙 Auto Night Theme: Liquid Glass"));
             }
             catch { }
             finally { _applyingAutoDayNight = false; }
@@ -3351,6 +3363,15 @@ namespace AuraBar
                 LiquidGlassRenderer.ReleaseWallpaperCache();
                 RefreshWallpaperStripCache();
             }
+            try
+            {
+                double dScale = GetDpiScale();
+                var wSurf = LiquidGlassRenderer.AnalyzeRegion(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight, dScale, dScale);
+                AuraTheme.IsLightWallpaperHint = wSurf.IsLightRegion;
+            }
+            catch { }
+            _cfg.Theme = ConfigManager.NormalizeTheme(_cfg.Theme);
+            _cfg.CardFrameStyle = ConfigManager.NormalizeCardFrameStyle(_cfg.CardFrameStyle);
             _theme = AuraTheme.Get(_cfg.Theme, _cfg.AccentHex, _cfg.OpacityPercent);
             _barMonitor = MonitorManager.ResolveBarPrimaryTarget(_cfg);
             BuildUi();

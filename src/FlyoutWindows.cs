@@ -711,7 +711,7 @@ namespace AuraBar
             "explorer", "svchost", "dwm", "csrss", "wininit", "lsass", "services", "smss", "winlogon", "sihost", "ctfmon", "taskhostw", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost"
         };
 
-        public SystemStatsFlyout(AuraTheme theme, SystemMonitor monitor, AppConfig cfg = null) : base(theme, 344, 520)
+        public SystemStatsFlyout(AuraTheme theme, SystemMonitor monitor, AppConfig cfg = null, Action onOpenJunkCleaner = null) : base(theme, 344, 540)
         {
             var stack = new StackPanel();
 
@@ -793,12 +793,69 @@ namespace AuraBar
             PopulateTopProcs(listPanel);
             stack.Children.Add(listPanel);
 
+            var utilRow = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            utilRow.ColumnDefinitions.Add(new ColumnDefinition());
+            if (onOpenJunkCleaner != null)
+            {
+                utilRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                utilRow.ColumnDefinitions.Add(new ColumnDefinition());
+            }
+
+            Button optBtn = null;
+            bool optBusy = false;
+            optBtn = CreateActionButton(L.T("Optimalkan RAM", "Optimize RAM"), () =>
+            {
+                if (optBusy) return;
+                optBusy = true;
+                optBtn.IsEnabled = false;
+                optBtn.Content = L.T("Proses...", "Trimming...");
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    var res = NativeMethods.OptimizeSystemRam();
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        monitor.UpdateMetrics();
+                        PopulateTopProcs(listPanel);
+                        if (res.CooldownSkipped)
+                            optBtn.Content = L.T("✓ Baru saja", "✓ Just trimmed");
+                        else if (res.FreedMB > 0)
+                            optBtn.Content = string.Format("✓ -{0} MB ({1}%→{2}%)", res.FreedMB, res.BeforePercent, res.AfterPercent);
+                        else
+                            optBtn.Content = L.T("✓ Optimal", "✓ Optimal");
+
+                        var resetT = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+                        resetT.Tick += (ts, te) =>
+                        {
+                            resetT.Stop();
+                            optBtn.Content = L.T("Optimalkan RAM", "Optimize RAM");
+                            optBtn.IsEnabled = true;
+                            optBusy = false;
+                        };
+                        resetT.Start();
+                    }));
+                });
+            });
+            Grid.SetColumn(optBtn, 0);
+            utilRow.Children.Add(optBtn);
+
+            if (onOpenJunkCleaner != null)
+            {
+                var junkBtn = CreateActionButton(L.T("Hapus Sampah", "Clean Junk"), () =>
+                {
+                    Close();
+                    onOpenJunkCleaner();
+                });
+                Grid.SetColumn(junkBtn, 2);
+                utilRow.Children.Add(junkBtn);
+            }
+            stack.Children.Add(utilRow);
+
             var tmBtn = CreateActionButton("Task Manager", () =>
             {
                 try { Process.Start("taskmgr.exe"); } catch { }
                 Close();
             }, true);
-            tmBtn.Margin = new Thickness(0, 10, 0, 0);
+            tmBtn.Margin = new Thickness(0, 7, 0, 0);
             stack.Children.Add(tmBtn);
 
             RootBorder.Child = stack;
@@ -903,6 +960,7 @@ namespace AuraBar
         private readonly Action _onResetHud;
         private readonly List<Tuple<string, Border>> _swatches = new List<Tuple<string, Border>>();
         private readonly Dictionary<string, Button> _themeButtons = new Dictionary<string, Button>();
+        private readonly Dictionary<string, Button> _frameStyleButtons = new Dictionary<string, Button>();
         private readonly Dictionary<string, Button> _fitButtons = new Dictionary<string, Button>();
         private readonly Dictionary<string, Button> _barMonitorButtons = new Dictionary<string, Button>();
         private readonly Dictionary<string, Button> _hudMonitorButtons = new Dictionary<string, Button>();
@@ -953,6 +1011,7 @@ namespace AuraBar
             _builtLang = L.CurrentLang;
             _swatches.Clear();
             _themeButtons.Clear();
+            _frameStyleButtons.Clear();
             _fitButtons.Clear();
             _barMonitorButtons.Clear();
             _hudMonitorButtons.Clear();
@@ -1038,10 +1097,7 @@ namespace AuraBar
             // TAB 0: TAMPILAN (Tema, Wallpaper, Transparansi, Ukuran)
             // =========================================================================
             var stack = tabAppearance;
-            stack.Children.Add(SectionHeader(L.T("Tema & Wallpaper", "Themes & Wallpaper")));
-            stack.Children.Add(BuildStudioPresetGrid(WallpaperStudio.Presets, false));
-
-            stack.Children.Add(FieldLabel(L.T("Wallpaper Pemandangan", "Scenic Wallpapers")));
+            stack.Children.Add(SectionHeader(L.T("Wallpaper & Latar", "Wallpaper & Backdrop")));
             stack.Children.Add(BuildStudioPresetGrid(WallpaperStudio.ArtworkPresets, true));
 
             var customWallBtn = CreateActionButton(L.T("Pilih Gambar Sendiri…", "Choose Custom Image…"), () =>
@@ -1066,7 +1122,8 @@ namespace AuraBar
                             dpiY = pSrc.CompositionTarget.TransformToDevice.M22;
                         }
                         var surf = LiquidGlassRenderer.AnalyzeRegion(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight, dpiX, dpiY);
-                        cfg.Theme = surf.IsLightRegion ? "LightGlass" : "DarkGlass";
+                        AuraTheme.IsLightWallpaperHint = surf.IsLightRegion;
+                        cfg.Theme = "LiquidGlass";
                         cfg.HudOpacityPercent = surf.IsLightRegion ? 28 : 24;
                         cfg.AutoSyncWallpaperAccent = true;
                         cfg.AutoDayNightTheme = false;
@@ -1216,20 +1273,16 @@ namespace AuraBar
             }
             stack.Children.Add(swatchPanel);
 
-            stack.Children.Add(FieldLabel(L.T("Gaya Tampilan", "Visual Style")));
+            stack.Children.Add(FieldLabel(L.T("Gaya Tampilan (4 Tema Utama)", "Visual Style (4 Signature Themes)")));
             var themeGrid = new Grid { Margin = new Thickness(0, 4, 0, 12) };
             themeGrid.ColumnDefinitions.Add(new ColumnDefinition());
             themeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             themeGrid.ColumnDefinitions.Add(new ColumnDefinition());
             string[,] themes = {
-                { "DarkGlass", "Dark Glass" },
-                { "LiquidClear", "Liquid Clear" },
-                { "LightGlass", "Light Glass" },
-                { "OledPitch", "OLED Pitch" },
-                { "WarmPaper", "Warm Paper" },
-                { "CatppuccinMocha", "Catppuccin" },
-                { "NordFrost", "Nord Frost" },
-                { "CyberNeon", "Cyber Neon" }
+                { "LiquidGlass",   "Liquid Glass" },
+                { "ObsidianMatte", "Obsidian Matte" },
+                { "WarmPaper",     "Warm Paper" },
+                { "CyberNeon",     "Cyber Neon" }
             };
             int themeRows = (themes.GetLength(0) + 1) / 2;
             for (int r = 0; r < themeRows; r++)
@@ -1254,6 +1307,37 @@ namespace AuraBar
                 themeGrid.Children.Add(btn);
             }
             stack.Children.Add(themeGrid);
+
+            stack.Children.Add(FieldLabel(L.T("Bingkai Dinamis Widget & Taskbar", "Live Dynamic Frame")));
+            var frameGrid = new Grid { Margin = new Thickness(0, 4, 0, 12) };
+            frameGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            frameGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            frameGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            frameGrid.RowDefinitions.Add(new RowDefinition());
+            frameGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            frameGrid.RowDefinitions.Add(new RowDefinition());
+            string[,] frameStyles = {
+                { "None",           L.T("Polos", "None") },
+                { "OrnamentalGold", L.T("Emas Nusantara", "Ornamental Gold") },
+                { "CyberHud",       "Cyber HUD" },
+                { "MinimalGlow",    L.T("Kilau Minimal", "Minimal Glow") }
+            };
+            for (int fi = 0; fi < frameStyles.GetLength(0); fi++)
+            {
+                string fId = frameStyles[fi, 0];
+                var fBtn = CreateActionButton(frameStyles[fi, 1], () =>
+                {
+                    cfg.CardFrameStyle = fId;
+                    ConfigManager.Save(cfg);
+                    onApplySettings();
+                    RefreshSelection();
+                }, false);
+                _frameStyleButtons[fId] = fBtn;
+                Grid.SetRow(fBtn, (fi / 2) * 2);
+                Grid.SetColumn(fBtn, (fi % 2) * 2);
+                frameGrid.Children.Add(fBtn);
+            }
+            stack.Children.Add(frameGrid);
 
             stack.Children.Add(CreateSwitchRow("\uE790", L.T("Ambil Warna Aksen dari Wallpaper", "Sync Accent Color from Wallpaper"), cfg.AutoSyncWallpaperAccent, v =>
             {
@@ -1835,6 +1919,45 @@ namespace AuraBar
             backupGrid.Children.Add(importBtn);
             stack.Children.Add(backupGrid);
 
+            // --- DIAGNOSTIK & LOG ---
+            stack.Children.Add(SectionHeader(L.T("Diagnostik & Log", "Diagnostics & Logs")));
+            var diagGrid = new Grid { Margin = new Thickness(0, 2, 0, 8) };
+            diagGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            diagGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            diagGrid.ColumnDefinitions.Add(new ColumnDefinition());
+
+            Button copyDiagBtn = null;
+            copyDiagBtn = CreateActionButton(L.T("Salin Diagnostik", "Copy Diagnostics"), () =>
+            {
+                try
+                {
+                    Clipboard.SetText(Log.BuildDiagnosticsReport(cfg));
+                    copyDiagBtn.Content = L.T("✓ Disalin!", "✓ Copied!");
+                }
+                catch
+                {
+                    copyDiagBtn.Content = L.T("Gagal Salin", "Copy Failed");
+                }
+            });
+            var openLogBtn = CreateActionButton(L.T("Buka Folder Log", "Open Log Folder"), () =>
+            {
+                try
+                {
+                    string dir = Log.LogDirectory;
+                    if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
+                    if (System.IO.File.Exists(Log.ErrorLogPath))
+                        Process.Start("explorer.exe", "/select,\"" + Log.ErrorLogPath + "\"");
+                    else if (!string.IsNullOrEmpty(dir))
+                        Process.Start("explorer.exe", "\"" + dir + "\"");
+                }
+                catch { }
+            });
+            Grid.SetColumn(copyDiagBtn, 0);
+            Grid.SetColumn(openLogBtn, 2);
+            diagGrid.Children.Add(copyDiagBtn);
+            diagGrid.Children.Add(openLogBtn);
+            stack.Children.Add(diagGrid);
+
             var curMon = MonitorManager.GetScreenFromCursor();
             double monH = curMon != null ? curMon.HeightDip : SystemParameters.PrimaryScreenHeight;
             double maxBody = Math.Max(220, Math.Min(440, monH - 300));
@@ -1921,9 +2044,17 @@ namespace AuraBar
                 bool active = string.Equals(_cfg.AccentHex, sw.Item1, StringComparison.OrdinalIgnoreCase);
                 sw.Item2.BorderBrush = active ? (Theme.IsDark ? Brushes.White : AuraTheme.BrushFromHex("#0F172A")) : Brushes.Transparent;
             }
+            string activeTheme = ConfigManager.NormalizeTheme(_cfg.Theme);
             foreach (var kv in _themeButtons)
             {
-                bool active = kv.Key == _cfg.Theme;
+                bool active = kv.Key == activeTheme;
+                kv.Value.Background = active ? Theme.Accent : Theme.PillBg;
+                kv.Value.Foreground = active ? Brushes.White : Theme.TextPrimary;
+            }
+            string activeFrame = ConfigManager.NormalizeCardFrameStyle(_cfg.CardFrameStyle);
+            foreach (var kv in _frameStyleButtons)
+            {
+                bool active = kv.Key == activeFrame;
                 kv.Value.Background = active ? Theme.Accent : Theme.PillBg;
                 kv.Value.Foreground = active ? Brushes.White : Theme.TextPrimary;
             }

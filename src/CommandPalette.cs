@@ -36,6 +36,7 @@ namespace AuraBar
         private readonly Action _onOpenMixer;
         private readonly Action _onOpenPrayer;
         private readonly Action _onCheckUpdates;
+        private readonly Action _onOpenJunkCleaner;
         private readonly Action _onOpenFileShelf;
         private readonly TextBox _inputBox;
         private readonly StackPanel _resultsPanel;
@@ -62,7 +63,7 @@ namespace AuraBar
             { "sydney", Tuple.Create("Sydney (AEDT)", 11.0) }
         };
 
-        public CommandPaletteFlyout(AuraTheme theme, AppConfig cfg, SystemMonitor monitor, Action onApplySettings, Action<string> onToast, Action onOpenClipboard = null, Action onOpenTimer = null, Action onPeekTray = null, Action onOpenMixer = null, Action onOpenPrayer = null, Action onCheckUpdates = null, Action onOpenFileShelf = null)
+        public CommandPaletteFlyout(AuraTheme theme, AppConfig cfg, SystemMonitor monitor, Action onApplySettings, Action<string> onToast, Action onOpenClipboard = null, Action onOpenTimer = null, Action onPeekTray = null, Action onOpenMixer = null, Action onOpenPrayer = null, Action onCheckUpdates = null, Action onOpenJunkCleaner = null, Action onOpenFileShelf = null)
             : base(theme, 400, 495)
         {
             _cfg = cfg;
@@ -75,6 +76,7 @@ namespace AuraBar
             _onOpenMixer = onOpenMixer;
             _onOpenPrayer = onOpenPrayer;
             _onCheckUpdates = onCheckUpdates;
+            _onOpenJunkCleaner = onOpenJunkCleaner;
             _onOpenFileShelf = onOpenFileShelf;
 
             var stack = new StackPanel();
@@ -404,13 +406,13 @@ namespace AuraBar
             var chipsWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
             string[] samples = L.IsEn
                 ? new[] {
-                    "catppuccin", "warm paper", "nord", "volume 50",
-                    "prayer", "mixer", "dodge", "clipboard",
+                    "frame", "clean", "ram", "obsidian",
+                    "warm paper", "mixer", "dodge", "clipboard",
                     "note new idea", "todo review", "12*8.5", "30 c to f"
                 }
                 : new[] {
-                    "catppuccin", "warm paper", "nord", "volume 50",
-                    "sholat", "mixer", "dodge", "clipboard",
+                    "bingkai", "sampah", "ram", "obsidian",
+                    "warm paper", "mixer", "dodge", "clipboard",
                     "catatan ide baru", "tugas review", "12*8.5", "cuaca"
                 };
             foreach (var sample in samples)
@@ -620,6 +622,75 @@ namespace AuraBar
                     Subtitle = L.T("Lihat 5 waktu lengkap (Subuh, Dzuhur, Ashar, Maghrib, Isya)", "View all 5 daily prayer times (Fajr, Dhuhr, Asr, Maghrib, Isha)"),
                     ActionLabel = L.T("Lihat", "View"),
                     Execute = () => { if (_onOpenPrayer != null) _onOpenPrayer(); }
+                });
+            }
+            if (lower.Contains("sampah") || lower.Contains("junk") || lower.Contains("temp") || lower.Contains("bersih") || lower.Contains("clean"))
+            {
+                if (_onOpenJunkCleaner != null)
+                {
+                    _currentItems.Add(new CommandSuggestion
+                    {
+                        Glyph = "\uE74D",
+                        Title = L.T("Buka Pembersih Sampah (Pindai & Pilih)", "Open Junk Cleaner (Scan & Choose)"),
+                        Subtitle = L.T("Lihat ukuran file sementara & cache per kategori sebelum menghapus", "Inspect temp & cache folder sizes by category before cleaning"),
+                        ActionLabel = L.T("Buka", "Open"),
+                        Execute = _onOpenJunkCleaner
+                    });
+                }
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE74D",
+                    Title = L.T("Pembersihan Cepat Aman (Tanpa Admin)", "Quick Safe Clean (No Admin)"),
+                    Subtitle = L.T("Hapus %TEMP%, Windows Temp, crash dumps & cache tanpa UAC", "Clean %TEMP%, Windows Temp, crash dumps & caches without UAC"),
+                    ActionLabel = L.T("Hapus", "Clean"),
+                    Execute = () =>
+                    {
+                        if (_onToast != null) _onToast(L.T("🗑 Membersihkan file sementara aman...", "🗑 Running safe temp cleanup..."));
+                        var safeIds = JunkCleaner.GetCategories().Where(c => c.DefaultEnabled && !c.RequiresAdmin).Select(c => c.Id).ToList();
+                        JunkCleaner.CleanCategoriesAsync(safeIds, false).ContinueWith(t =>
+                        {
+                            Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (t.IsFaulted || t.Result == null)
+                                {
+                                    if (_onToast != null) _onToast(L.T("⚠ Gagal membersihkan sebagian folder sampah", "⚠ Failed to clean some temp folders"));
+                                    return;
+                                }
+                                var r = t.Result;
+                                _monitor.UpdateMetrics();
+                                string msg = L.Format("✓ {0} sampah dibersihkan ({1} file)", "✓ {0} junk cleaned ({1} files)", JunkCleaner.FormatSize(r.DeletedBytes), r.DeletedFiles);
+                                if (_onToast != null) _onToast(msg);
+                            }));
+                        });
+                    }
+                });
+            }
+            if (lower == "ram" || lower.Contains("bersihkan ram") || lower.Contains("optimalkan") || lower.Contains("trim ram") || lower.Contains("optimize"))
+            {
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE9D9",
+                    Title = L.T("Optimalkan RAM Sekarang", "Optimize RAM Now"),
+                    Subtitle = L.T("Pangkas cache memori latar belakang secara aman tanpa menutup aplikasi", "Safely trim unused background memory cache without closing apps"),
+                    ActionLabel = L.T("Optimalkan", "Optimize"),
+                    Execute = () =>
+                    {
+                        System.Threading.Tasks.Task.Run(() =>
+                        {
+                            var res = NativeMethods.OptimizeSystemRam();
+                            Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                _monitor.UpdateMetrics();
+                                if (_onToast == null) return;
+                                if (res.CooldownSkipped)
+                                    _onToast(L.T("✓ RAM baru saja dioptimalkan", "✓ RAM was just optimized"));
+                                else if (res.FreedMB > 0)
+                                    _onToast(string.Format("✓ RAM: -{0} MB ({1}% → {2}%)", res.FreedMB, res.BeforePercent, res.AfterPercent));
+                                else
+                                    _onToast(L.T("✓ RAM sudah optimal", "✓ RAM is already optimal"));
+                            }));
+                        });
+                    }
                 });
             }
             if (lower.Contains("dodge") || lower.Contains("sembunyi bar"))
@@ -1098,38 +1169,75 @@ namespace AuraBar
                 });
             }
 
-            // Theme modes
-            if (lower.Contains("light") || lower.Contains("terang"))
-            {
-                _currentItems.Add(new CommandSuggestion
-                {
-                    Glyph = "\uE706",
-                    Title = L.T("Tema Light Glass", "Light Glass Theme"),
-                    Subtitle = L.T("Perintah Dock · Kaca Terang", "Dock Command · Light Glass"),
-                    ActionLabel = L.T("Terapkan", "Apply"),
-                    Execute = () => { _cfg.Theme = "LightGlass"; ConfigManager.Save(_cfg); _onApplySettings(); }
-                });
-            }
-            else if (lower.Contains("liquid") || lower.Contains("clear") || lower.Contains("bening"))
+            // Live Dynamic Frame commands ("frame", "bingkai", "gold", "ornamental", "cyber hud", "minimal glow")
+            if (lower.Contains("frame") || lower.Contains("bingkai") || lower.Contains("ornament") || lower.Contains("gold") || lower.Contains("emas") || lower.Contains("nusantara"))
             {
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE790",
-                    Title = L.T("Tema Liquid Clear", "Liquid Clear Theme"),
-                    Subtitle = L.T("Perintah Dock · Transparan Bening", "Dock Command · Clear Translucent"),
+                    Title = L.T("Bingkai Dinamis: Emas Nusantara", "Dynamic Frame: Ornamental Gold"),
+                    Subtitle = L.T("Sudut terpancung + permata warna kartu mengikuti perpindahan widget", "Chamfered gold frame + card-colored gems following widget shapes"),
                     ActionLabel = L.T("Terapkan", "Apply"),
-                    Execute = () => { _cfg.Theme = "LiquidClear"; ConfigManager.Save(_cfg); _onApplySettings(); }
+                    Execute = () => { _cfg.CardFrameStyle = "OrnamentalGold"; ConfigManager.Save(_cfg); _onApplySettings(); if (_onToast != null) _onToast(L.T("✨ Bingkai: Emas Nusantara", "✨ Frame: Ornamental Gold")); }
+                });
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE790",
+                    Title = L.T("Bingkai Dinamis: Cyber HUD", "Dynamic Frame: Cyber HUD"),
+                    Subtitle = L.T("Sudut braket teknis neon mengikuti bentuk kartu & taskbar", "Sharp tech corner brackets following cards & taskbar"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
+                    Execute = () => { _cfg.CardFrameStyle = "CyberHud"; ConfigManager.Save(_cfg); _onApplySettings(); if (_onToast != null) _onToast(L.T("⚡ Bingkai: Cyber HUD", "⚡ Frame: Cyber HUD")); }
+                });
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE790",
+                    Title = L.T("Bingkai Dinamis: Kilau Minimal", "Dynamic Frame: Minimal Glow"),
+                    Subtitle = L.T("Garis tipis berkilau halus di tepi kartu & taskbar", "Subtle luminous perimeter line on cards & taskbar"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
+                    Execute = () => { _cfg.CardFrameStyle = "MinimalGlow"; ConfigManager.Save(_cfg); _onApplySettings(); if (_onToast != null) _onToast(L.T("✓ Bingkai: Kilau Minimal", "✓ Frame: Minimal Glow")); }
+                });
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE711",
+                    Title = L.T("Matikan Bingkai Dinamis (Polos)", "Disable Dynamic Frame (None)"),
+                    Subtitle = L.T("Kembali ke tampilan kaca/kartu polos tanpa ornamen", "Return to clean borderless glass/card look"),
+                    ActionLabel = L.T("Matikan", "Off"),
+                    Execute = () => { _cfg.CardFrameStyle = "None"; ConfigManager.Save(_cfg); _onApplySettings(); if (_onToast != null) _onToast(L.T("✓ Bingkai Dinamis Dimatikan", "✓ Dynamic Frame Disabled")); }
                 });
             }
-            else if (lower.Contains("dark") || lower.Contains("gelap"))
+
+            // 4 Curated Signature Theme modes
+            if (lower.Contains("liquid") || lower.Contains("glass") || lower.Contains("kaca") || lower.Contains("bening"))
+            {
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE790",
+                    Title = L.T("Tema: Liquid Glass (Adaptif)", "Theme: Liquid Glass (Adaptive)"),
+                    Subtitle = L.T("Kaca transparan otomatis menyesuaikan terang/gelap wallpaper", "Translucent glass auto-adapting to light/dark wallpapers"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
+                    Execute = () => { _cfg.Theme = "LiquidGlass"; _cfg.AutoDayNightTheme = false; ConfigManager.Save(_cfg); _onApplySettings(); }
+                });
+            }
+            if (lower.Contains("obsidian") || lower.Contains("matte") || lower.Contains("oled") || lower.Contains("dark") || lower.Contains("gelap"))
             {
                 _currentItems.Add(new CommandSuggestion
                 {
                     Glyph = "\uE708",
-                    Title = L.T("Tema Dark Glass", "Dark Glass Theme"),
-                    Subtitle = L.T("Perintah Dock · Kaca Gelap", "Dock Command · Dark Glass"),
+                    Title = L.T("Tema: Obsidian Matte (Solid Gelap)", "Theme: Obsidian Matte (Solid Dark)"),
+                    Subtitle = L.T("Dasar arang pekat 0% blur GPU — kontras paling tajam", "Deep matte charcoal with 0% GPU blur — razor-sharp contrast"),
                     ActionLabel = L.T("Terapkan", "Apply"),
-                    Execute = () => { _cfg.Theme = "DarkGlass"; ConfigManager.Save(_cfg); _onApplySettings(); }
+                    Execute = () => { _cfg.Theme = "ObsidianMatte"; _cfg.AutoDayNightTheme = false; ConfigManager.Save(_cfg); _onApplySettings(); }
+                });
+            }
+            if (lower.Contains("paper") || lower.Contains("light") || lower.Contains("terang"))
+            {
+                _currentItems.Add(new CommandSuggestion
+                {
+                    Glyph = "\uE706",
+                    Title = L.T("Tema: Warm Paper (Solid Terang)", "Theme: Warm Paper (Solid Light)"),
+                    Subtitle = L.T("Kertas krem hangat editorial 0% blur — nyaman di siang hari", "Warm editorial paper with 0% blur — great for daytime"),
+                    ActionLabel = L.T("Terapkan", "Apply"),
+                    Execute = () => { _cfg.Theme = "WarmPaper"; _cfg.AutoDayNightTheme = false; ConfigManager.Save(_cfg); _onApplySettings(); }
                 });
             }
         }

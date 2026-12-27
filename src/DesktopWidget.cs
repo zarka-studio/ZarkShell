@@ -39,7 +39,8 @@ namespace AuraBar
         private readonly Func<bool> _isTimerRunning;
         private readonly Action _onToggleTimer;
         private readonly Action<string> _onPinnedChanged;
-        private readonly Action _onLanguageToggled;
+        private readonly Action<string> _onJunkCleaned;
+        private readonly Action<string> _onRefreshAll;
 
         private WallpaperSurfaceInfo _surface = new WallpaperSurfaceInfo { IsLightRegion = false };
         private int _activePage = 0; // 0 = Home, 1 = Planner, 2 = System
@@ -348,7 +349,8 @@ namespace AuraBar
             Func<bool> isTimerRunning = null,
             Action onToggleTimer = null,
             Action<string> onPinnedChanged = null,
-            Action onLanguageToggled = null)
+            Action<string> onJunkCleaned = null,
+            Action<string> onRefreshAll = null)
         {
             _theme = theme;
             _cfg = cfg;
@@ -362,7 +364,8 @@ namespace AuraBar
             _isTimerRunning = isTimerRunning;
             _onToggleTimer = onToggleTimer;
             _onPinnedChanged = onPinnedChanged;
-            _onLanguageToggled = onLanguageToggled;
+            _onJunkCleaned = onJunkCleaned;
+            _onRefreshAll = onRefreshAll;
 
             Title = "ZarkaShell Wallpaper HUD";
             WindowStyle = WindowStyle.None;
@@ -472,6 +475,61 @@ namespace AuraBar
         private double GetDpiScale()
         {
             return MonitorManager.GetWindowDpiScale(this, _targetMonitor);
+        }
+
+        internal class HudLayoutSmokeResult
+        {
+            public double SafeWidth { get; set; }
+            public double SafeHeight { get; set; }
+            public double DashboardWidth { get; set; }
+            public double MainStageHeight { get; set; }
+            public double MeasuredWidth { get; set; }
+            public double MeasuredHeight { get; set; }
+            public double ClockHeight { get; set; }
+            public double StatusStripHeight { get; set; }
+        }
+
+        internal static HudLayoutSmokeResult RunLayoutSmokeCheck(AppConfig cfg, DisplayScreenInfo mon, int pageIndex)
+        {
+            var theme = AuraTheme.Get(cfg.Theme, cfg.AccentHex, cfg.OpacityPercent);
+            var monitor = new SystemMonitor();
+            monitor.UpdateMetrics();
+            var win = new DesktopWidgetWindow(theme, cfg, monitor, () => { });
+            try
+            {
+                if (win._timer != null) win._timer.Stop();
+                win._targetMonitor = mon;
+                win._barMonitor = mon;
+                win._activePage = pageIndex;
+
+                double safeLeft, safeTop, safeW, safeH;
+                win.GetSafeDesktopZoneDip(mon, out safeLeft, out safeTop, out safeW, out safeH);
+
+                win.Width = win.ComputeDashboardWidth();
+                win.BuildShell();
+                win.Tick(true);
+
+                var root = win._hitRoot;
+                root.Measure(new Size(win.Width, double.PositiveInfinity));
+                root.Arrange(new Rect(0, 0, win.Width, root.DesiredSize.Height));
+
+                return new HudLayoutSmokeResult
+                {
+                    SafeWidth = safeW,
+                    SafeHeight = safeH,
+                    DashboardWidth = win.Width,
+                    MainStageHeight = win.MainStageHeight,
+                    MeasuredWidth = root.DesiredSize.Width,
+                    MeasuredHeight = root.DesiredSize.Height,
+                    ClockHeight = win._hourTb != null ? win._hourTb.DesiredSize.Height : 0,
+                    StatusStripHeight = win._statusStripTb != null ? win._statusStripTb.DesiredSize.Height : 0
+                };
+            }
+            finally
+            {
+                if (win._timer != null) win._timer.Stop();
+                if (win._scratchSaveTimer != null) win._scratchSaveTimer.Stop();
+            }
         }
 
         private void AnalyzeSurface()
@@ -719,20 +777,47 @@ namespace AuraBar
             }
         }
 
-        private Border CreatePhoneBoxCard(UIElement child, Action onClick = null, string tooltip = null, Thickness? padding = null, double radius = 22, Brush customBg = null)
+        private Border CreatePhoneBoxCard(UIElement child, Action onClick = null, string tooltip = null, Thickness? padding = null, double radius = 22, Brush customBg = null, Color? frameAccent = null)
         {
+            string frameStyle = ConfigManager.NormalizeCardFrameStyle(_cfg != null ? _cfg.CardFrameStyle : "None");
+            bool hasChamferFrame = (frameStyle == "OrnamentalGold" || frameStyle == "CyberHud");
+            bool hasAnyFrame = (frameStyle != "None");
+
             var hoverScale = new ScaleTransform(1.0, 1.0);
+            Thickness pad = padding ?? new Thickness(18, 16, 18, 16);
+
+            UIElement cardContent;
+            OrnamentalFrameOverlay overlay = null;
+            if (hasAnyFrame)
+            {
+                var layered = new Grid();
+                layered.Children.Add(new Border { Padding = pad, Child = child });
+                overlay = new OrnamentalFrameOverlay
+                {
+                    FrameStyle = frameStyle,
+                    AccentColor = frameAccent ?? _theme.AccentColor,
+                    CornerRadius = hasChamferFrame ? Math.Min(10, radius) : radius,
+                    IsLightSurface = _surface.IsLightRegion
+                };
+                layered.Children.Add(overlay);
+                cardContent = layered;
+            }
+            else
+            {
+                cardContent = child;
+            }
+
             var card = new Border
             {
                 Background = customBg ?? _cardBg,
-                BorderBrush = _cardBorder,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(radius),
-                Padding = padding ?? new Thickness(18, 16, 18, 16),
+                BorderBrush = hasChamferFrame ? Brushes.Transparent : _cardBorder,
+                BorderThickness = new Thickness(hasChamferFrame ? 0 : 1),
+                CornerRadius = new CornerRadius(hasChamferFrame ? Math.Min(12, radius) : radius),
+                Padding = hasAnyFrame ? new Thickness(0) : pad,
                 Effect = _cardShadow,
                 RenderTransformOrigin = new Point(0.5, 0.5),
                 RenderTransform = hoverScale,
-                Child = child
+                Child = cardContent
             };
             if (customBg == null) _hudSurfaceCards.Add(card);
             if (!string.IsNullOrEmpty(tooltip)) card.ToolTip = tooltip;
@@ -741,14 +826,16 @@ namespace AuraBar
                 card.Cursor = Cursors.Hand;
                 card.MouseEnter += (s, e) =>
                 {
-                    card.BorderBrush = _cardHoverBorder;
+                    if (!hasChamferFrame) card.BorderBrush = _cardHoverBorder;
+                    if (overlay != null) overlay.IsHighlighted = true;
                     var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
                     hoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.012, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease });
                     hoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.012, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease });
                 };
                 card.MouseLeave += (s, e) =>
                 {
-                    card.BorderBrush = _cardBorder;
+                    if (!hasChamferFrame) card.BorderBrush = _cardBorder;
+                    if (overlay != null) overlay.IsHighlighted = false;
                     var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
                     hoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
                     hoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
@@ -800,17 +887,34 @@ namespace AuraBar
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            string navFrameStyle = ConfigManager.NormalizeCardFrameStyle(_cfg != null ? _cfg.CardFrameStyle : "None");
+            bool navHasFrame = navFrameStyle != "None";
+            UIElement navChild = _dotsPanel;
+            if (navHasFrame)
+            {
+                var navLayers = new Grid();
+                navLayers.Children.Add(new Border { Padding = new Thickness(8, 3, 8, 3), Child = _dotsPanel });
+                navLayers.Children.Add(new OrnamentalFrameOverlay
+                {
+                    FrameStyle = navFrameStyle,
+                    AccentColor = _theme.AccentColor,
+                    IsCapsule = true,
+                    CornerRadius = 15,
+                    IsLightSurface = _surface.IsLightRegion
+                });
+                navChild = navLayers;
+            }
             _dotsCapsule = new Border
             {
                 Background = _cardBg,
-                BorderBrush = _cardBorder,
-                BorderThickness = new Thickness(1),
+                BorderBrush = navHasFrame ? Brushes.Transparent : _cardBorder,
+                BorderThickness = new Thickness(navHasFrame ? 0 : 1),
                 CornerRadius = new CornerRadius(15),
-                Padding = new Thickness(5, 3, 5, 3),
+                Padding = navHasFrame ? new Thickness(0) : new Thickness(5, 3, 5, 3),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Cursor = Cursors.Hand,
                 Effect = _cardShadow,
-                Child = _dotsPanel
+                Child = navChild
             };
             _dotsCapsule.MouseWheel += (s, e) =>
             {
@@ -1192,6 +1296,12 @@ namespace AuraBar
                                     Dispatcher.BeginInvoke(new Action(() => RefreshDesktopShortcuts(true)));
                                 });
                             }
+                        });
+                        menuItems.Add(new GlassMenuItem
+                        {
+                            Glyph = "\uE74D",
+                            Label = L.T("Pembersih Sampah", "Junk Cleaner"),
+                            OnClick = () => OpenJunkCleanerAtElement(tile)
                         });
                     }
                     else
@@ -1791,6 +1901,20 @@ namespace AuraBar
                     },
                     new GlassMenuItem
                     {
+                        Glyph = "\uE790",
+                        Label = L.T("Bingkai: ", "Frame: ") + OrnamentalFrameOverlay.GetDisplayName(_cfg.CardFrameStyle),
+                        OnClick = () =>
+                        {
+                            string cur = ConfigManager.NormalizeCardFrameStyle(_cfg.CardFrameStyle);
+                            string next = cur == "None" ? "OrnamentalGold" : (cur == "OrnamentalGold" ? "CyberHud" : (cur == "CyberHud" ? "MinimalGlow" : "None"));
+                            _cfg.CardFrameStyle = next;
+                            ConfigManager.Save(_cfg);
+                            if (_onRefreshAll != null) _onRefreshAll(L.T("Bingkai: ", "Frame: ") + OrnamentalFrameOverlay.GetDisplayName(next));
+                            else ApplyTheme(_theme);
+                        }
+                    },
+                    new GlassMenuItem
+                    {
                         Glyph = "\uE775",
                         Label = L.IsEn ? "Language: Indonesia" : "Bahasa: English",
                         OnClick = () =>
@@ -1798,7 +1922,7 @@ namespace AuraBar
                             _cfg.Language = L.IsEn ? "id" : "en";
                             L.SetLanguage(_cfg.Language);
                             ConfigManager.Save(_cfg);
-                            if (_onLanguageToggled != null) _onLanguageToggled();
+                            if (_onRefreshAll != null) _onRefreshAll(L.T("Bahasa diubah ke Indonesia", "Language switched to English"));
                             else ApplyTheme(_theme);
                         }
                     },
@@ -2037,8 +2161,20 @@ namespace AuraBar
             wRow.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (_onOpenWeather != null) _onOpenWeather(); };
             if (_cfg.ShowHudWeather) leftHero.Children.Add(wRow);
 
-            Grid.SetColumn(leftHero, 0);
-            topGrid.Children.Add(leftHero);
+            string heroFrameStyle = ConfigManager.NormalizeCardFrameStyle(_cfg != null ? _cfg.CardFrameStyle : "None");
+            if (heroFrameStyle != "None")
+            {
+                leftHero.Margin = new Thickness(0);
+                var framedHero = CreatePhoneBoxCard(leftHero, null, null, new Thickness(16, 10, 16, 10), 22, null, _theme.AccentColor);
+                framedHero.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(framedHero, 0);
+                topGrid.Children.Add(framedHero);
+            }
+            else
+            {
+                Grid.SetColumn(leftHero, 0);
+                topGrid.Children.Add(leftHero);
+            }
 
             // --- RIGHT HERO: Enlarged PhoneBox Media + Volume Card ---
             var mediaBody = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -2442,7 +2578,7 @@ namespace AuraBar
                     _homeDiskPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                     diskOuter.Children.Add(_homeDiskPanel);
 
-                    activeCards.Add(CreatePhoneBoxCard(diskOuter, () => SwitchPage(2), L.T("Lihat detail penyimpanan di tab Sistem", "View storage details in System tab"), new Thickness(18, 14, 18, 12), 20));
+                    activeCards.Add(CreatePhoneBoxCard(diskOuter, () => SwitchPage(2), L.T("Lihat detail penyimpanan di tab Sistem", "View storage details in System tab"), new Thickness(18, 14, 18, 12), 20, null, ColSky));
                 }
 
                 var botGrid = new Grid();
@@ -2516,7 +2652,7 @@ namespace AuraBar
             Grid.SetRow(sparkGrid, 1);
             g.Children.Add(sparkGrid);
 
-            var card = CreatePhoneBoxCard(g, onClick, tip, new Thickness(0), 20);
+            var card = CreatePhoneBoxCard(g, onClick, tip, new Thickness(0), 20, null, color);
             card.ClipToBounds = true;
             return card;
         }
@@ -2803,27 +2939,126 @@ namespace AuraBar
             Grid.SetRow(c1, 0); Grid.SetColumn(c1, 0);
             grid.Children.Add(c1);
 
-            var memStack = new StackPanel();
+            var memGrid = new Grid();
+            memGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            memGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            memGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
             var memTop = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             _sysUptimeTb = new TextBlock { Text = "Up --", FontSize = 11.5, Foreground = _inkMuted, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(_sysUptimeTb, Dock.Right);
             memTop.Children.Add(_sysUptimeTb);
             memTop.Children.Add(new TextBlock { Text = L.T("MEMORI & PENYIMPANAN", "MEMORY & STORAGE"), FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(SemViolet), VerticalAlignment = VerticalAlignment.Center });
-            memStack.Children.Add(memTop);
+            Grid.SetRow(memTop, 0);
+            memGrid.Children.Add(memTop);
 
-            var ramHdr = new DockPanel { Margin = new Thickness(0, 6, 0, 5) };
+            var memMid = new StackPanel();
+            var ramHdr = new DockPanel { Margin = new Thickness(0, 2, 0, 4) };
             _sysRamValTb = new TextBlock { Text = "0 / 0 GB", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = _inkPrimary };
             DockPanel.SetDock(_sysRamValTb, Dock.Right);
             ramHdr.Children.Add(_sysRamValTb);
             ramHdr.Children.Add(new TextBlock { Text = "RAM", FontSize = 12, Foreground = _inkMuted });
-            memStack.Children.Add(ramHdr);
+            memMid.Children.Add(ramHdr);
 
-            _sysRamFill = new Border { Height = 7, CornerRadius = new CornerRadius(3.5), Background = new SolidColorBrush(ColViolet), HorizontalAlignment = HorizontalAlignment.Left, Width = 140 };
-            memStack.Children.Add(new Border { Height = 7, CornerRadius = new CornerRadius(3.5), Background = _trackBg, Margin = new Thickness(0, 0, 0, 11), Child = _sysRamFill });
+            _sysRamFill = new Border { Height = 6.5, CornerRadius = new CornerRadius(3.2), Background = new SolidColorBrush(ColViolet), HorizontalAlignment = HorizontalAlignment.Left, Width = 140 };
+            memMid.Children.Add(new Border { Height = 6.5, CornerRadius = new CornerRadius(3.2), Background = _trackBg, Margin = new Thickness(0, 0, 0, 9), Child = _sysRamFill });
 
             _sysDisksPanel = new StackPanel();
-            memStack.Children.Add(_sysDisksPanel);
-            var c2 = CreatePhoneBoxCard(memStack, _onOpenStats, L.T("Klik untuk cek aplikasi pemakai RAM", "Click to inspect top RAM apps"), new Thickness(20, 15, 20, 14), 22);
+            memMid.Children.Add(_sysDisksPanel);
+            Grid.SetRow(memMid, 1);
+            memGrid.Children.Add(memMid);
+
+            // Compact bottom action bar (always anchored cleanly without crowding drives)
+            var memActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+            var optRamRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var optRamGlyph = UiHelpers.CreateGlyph("\uE9D9", 11, _inkAccent);
+            optRamGlyph.Margin = new Thickness(0, 0, 5, 0);
+            var optRamTxt = UiHelpers.CreateText(L.T("Optimalkan RAM", "Optimize RAM"), 10.5, _inkPrimary, FontWeights.SemiBold);
+            optRamRow.Children.Add(optRamGlyph);
+            optRamRow.Children.Add(optRamTxt);
+            var optRamBtn = new Border
+            {
+                Background = _accentSoft,
+                BorderBrush = _inkAccent,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(9, 4, 10, 4),
+                Cursor = Cursors.Hand,
+                ToolTip = L.T("Pangkas cache memori latar belakang secara aman tanpa menutup aplikasi", "Safely trim unused background memory cache without closing apps"),
+                Child = optRamRow
+            };
+            bool optBusy = false;
+            optRamBtn.MouseLeftButtonDown += (s, e) => e.Handled = true;
+            optRamBtn.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                if (optBusy) return;
+                optBusy = true;
+                optRamTxt.Text = L.T("Mengoptimalkan...", "Trimming...");
+                optRamTxt.Foreground = _inkMuted;
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    var res = NativeMethods.OptimizeSystemRam();
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        _mon.UpdateMetrics();
+                        Tick(true);
+                        if (res.CooldownSkipped)
+                        {
+                            optRamTxt.Text = L.T("✓ Baru dioptimalkan", "✓ Just trimmed");
+                        }
+                        else if (res.FreedMB > 0)
+                        {
+                            optRamTxt.Foreground = AuraTheme.BrushFromHex("#34D399");
+                            optRamTxt.Text = string.Format("✓ -{0} MB ({1}% → {2}%)", res.FreedMB, res.BeforePercent, res.AfterPercent);
+                        }
+                        else
+                        {
+                            optRamTxt.Foreground = AuraTheme.BrushFromHex("#34D399");
+                            optRamTxt.Text = L.T("✓ RAM Optimal", "✓ RAM Optimal");
+                        }
+                        var resetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+                        resetTimer.Tick += (ts, te) =>
+                        {
+                            resetTimer.Stop();
+                            optRamTxt.Foreground = _inkPrimary;
+                            optRamTxt.Text = L.T("Optimalkan RAM", "Optimize RAM");
+                            optBusy = false;
+                        };
+                        resetTimer.Start();
+                    }));
+                });
+            };
+            memActions.Children.Add(optRamBtn);
+
+            var junkRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var junkGlyph = UiHelpers.CreateGlyph("\uE74D", 11, _inkSecondary);
+            junkGlyph.Margin = new Thickness(0, 0, 5, 0);
+            var junkTxt = UiHelpers.CreateText(L.T("Hapus Sampah", "Clean Junk"), 10.5, _inkPrimary, FontWeights.SemiBold);
+            junkRow.Children.Add(junkGlyph);
+            junkRow.Children.Add(junkTxt);
+            var junkBtn = new Border
+            {
+                Background = _trackBg,
+                BorderBrush = _cardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(9, 4, 10, 4),
+                Margin = new Thickness(8, 0, 0, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = L.T("Pindai & bersihkan file sementara dan cache secara aman", "Scan & safely clean temporary files and caches"),
+                Child = junkRow
+            };
+            junkBtn.MouseEnter += (s, e) => junkBtn.BorderBrush = _cardHoverBorder;
+            junkBtn.MouseLeave += (s, e) => junkBtn.BorderBrush = _cardBorder;
+            junkBtn.MouseLeftButtonDown += (s, e) => e.Handled = true;
+            junkBtn.MouseLeftButtonUp += (s, e) => { e.Handled = true; OpenJunkCleanerAtElement(junkBtn); };
+            memActions.Children.Add(junkBtn);
+
+            Grid.SetRow(memActions, 2);
+            memGrid.Children.Add(memActions);
+
+            var c2 = CreatePhoneBoxCard(memGrid, _onOpenStats, L.T("Klik untuk cek aplikasi pemakai RAM", "Click to inspect top RAM apps"), new Thickness(20, 14, 20, 12), 22);
             Grid.SetRow(c2, 0); Grid.SetColumn(c2, 2);
             grid.Children.Add(c2);
 
@@ -3530,6 +3765,31 @@ namespace AuraBar
                 };
                 _planAgendaList.Children.Add(row);
             }
+        }
+
+        private void OpenJunkCleanerAtElement(FrameworkElement anchor)
+        {
+            var jf = new JunkCleanerFlyout(_theme, _onJunkCleaned, () =>
+            {
+                _mon.UpdateMetrics();
+                RefreshDesktopShortcuts(true);
+                Tick(true);
+            });
+            double dpi = GetDpiScale();
+            if (dpi <= 0) dpi = 1.0;
+            double left = Left + Width / 2.0 - 192;
+            double top = Top + 80;
+            try
+            {
+                if (anchor != null)
+                {
+                    var pt = anchor.PointToScreen(new Point(0, anchor.ActualHeight + 6));
+                    left = (pt.X / dpi) - 80;
+                    top = pt.Y / dpi;
+                }
+            }
+            catch { }
+            OpenHudFlyout(jf, left, top);
         }
     }
 }

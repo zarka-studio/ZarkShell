@@ -24,6 +24,7 @@ namespace AuraBar.Tests
             }
         }
 
+        [STAThread]
         public static int Main()
         {
             // Keep self-tests completely isolated from live %APPDATA%\ZarkaShell files
@@ -34,8 +35,12 @@ namespace AuraBar.Tests
             Console.WriteLine("=== ZarkaShell Self-Test Suite ===");
             TestUpdater();
             TestConfigSecurityAndRecovery();
+            TestJunkCleanerSecurity();
             TestMonitorAndSensors();
             TestClipboardAndFileShelf();
+            TestDiagnosticsReport();
+            TestWallpaperStudioV2();
+            TestHudLayoutSmoke();
             Console.WriteLine(string.Format("=== Results: {0} passed, {1} failed ===", _passed, _failed));
             return _failed == 0 ? 0 : 1;
         }
@@ -105,7 +110,11 @@ namespace AuraBar.Tests
                 Assert(corruptRes == null, "Config recovery: corrupted JSON returns null safely");
 
                 var loadedCfg = tryLoadM.Invoke(null, new object[] { backupFile, false }) as AppConfig;
-                Assert(loadedCfg != null && loadedCfg.Theme == "DarkGlass", "Config recovery: valid JSON loads cleanly");
+                Assert(loadedCfg != null && loadedCfg.Theme == "LiquidGlass", "Config recovery: legacy DarkGlass migrates to LiquidGlass");
+                Assert(ConfigManager.NormalizeTheme("CatppuccinMocha") == "ObsidianMatte" && ConfigManager.NormalizeTheme("NordFrost") == "ObsidianMatte" && ConfigManager.NormalizeTheme("WarmPaper") == "WarmPaper" && ConfigManager.NormalizeTheme("CyberNeon") == "CyberNeon",
+                    "Theme curation: maps legacy themes cleanly to 4 signature styles");
+                Assert(ConfigManager.NormalizeCardFrameStyle("gold") == "OrnamentalGold" && ConfigManager.NormalizeCardFrameStyle("CyberHud") == "CyberHud" && ConfigManager.NormalizeCardFrameStyle("minimal") == "MinimalGlow" && ConfigManager.NormalizeCardFrameStyle("") == "None",
+                    "CardFrameStyle: normalizes all 4 live frame styles");
                 Assert(loadedCfg != null && loadedCfg.HudScalePercent == 100, "Config defaults: HudScalePercent defaults to 100");
                 Assert(loadedCfg != null && loadedCfg.ShowHudCpuCard && loadedCfg.ShowHudRamCard && loadedCfg.ShowHudNetCard && loadedCfg.ShowHudStorageCard,
                     "Config defaults: modular HUD stat cards default to true");
@@ -145,6 +154,34 @@ namespace AuraBar.Tests
             {
                 try { Directory.Delete(tmpDir, true); } catch { }
             }
+        }
+
+        private static void TestJunkCleanerSecurity()
+        {
+            var cats = JunkCleaner.GetCategories();
+            Assert(cats.Count >= 8, "JunkCleaner: exposes all 8 categories");
+            foreach (var c in cats)
+            {
+                if (c.RequiresAdmin)
+                    Assert(!c.DefaultEnabled, "JunkCleaner safe default (" + c.Id + "): Admin category unchecked by default");
+                if (c.Paths == null) continue;
+                foreach (var p in c.Paths)
+                {
+                    Assert(!string.Equals(p.TrimEnd('\\'), @"C:\Windows\System32", StringComparison.OrdinalIgnoreCase),
+                        "JunkCleaner path safety (" + c.Id + "): never targets System32");
+                }
+            }
+
+            var safeDefaults = cats.FindAll(c => c.DefaultEnabled);
+            Assert(safeDefaults.Count == 4 && safeDefaults.TrueForAll(c => !c.RequiresAdmin && !c.IsOptional),
+                "JunkCleaner safe defaults: exactly 4 non-Admin safe categories enabled by default");
+
+            Assert(JunkCleaner.RunElevatedCli(new[] { "--clean-admin" }) == 1, "JunkCleaner CLI: rejects missing args");
+            Assert(JunkCleaner.RunElevatedCli(new[] { "--clean-admin", "user_temp", @"C:\Windows\System32\evil.txt" }) == 2,
+                "JunkCleaner CLI: rejects output outside TEMP");
+            Assert(JunkCleaner.RunElevatedCli(new[] { "--clean-admin", "user_temp", Path.Combine(Path.GetTempPath(), "not_allowed.txt") }) == 2,
+                "JunkCleaner CLI: rejects invalid filename prefix");
+            Assert(JunkCleaner.FormatSize(1536) == "1.5 KB", "JunkCleaner: FormatSize formats KB accurately");
         }
 
         private static void TestMonitorAndSensors()
@@ -187,6 +224,122 @@ namespace AuraBar.Tests
             finally
             {
                 try { File.Delete(tmp); } catch { }
+            }
+        }
+
+        private static void TestDiagnosticsReport()
+        {
+            var cfg = new AppConfig { Language = "en", Theme = "DarkGlass", HudScalePercent = 100 };
+            string report = Log.BuildDiagnosticsReport(cfg);
+            Assert(!string.IsNullOrWhiteSpace(report) && report.Contains("=== ZarkaShell Diagnostics ==="), "Diagnostics: generates structured header");
+            Assert(report.Contains("Version: v") && report.Contains("Displays (") && report.Contains("Lang=en"), "Diagnostics: includes version, displays, and config");
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrEmpty(userProfile))
+                Assert(!report.Contains(userProfile), "Diagnostics: scrubs user profile path for privacy");
+        }
+
+        private static DisplayScreenInfo MakeTestMonitor(int physW, int physH, double dpiScale)
+        {
+            return new DisplayScreenInfo
+            {
+                DeviceName = "\\\\.\\DISPLAY_TEST",
+                IsPrimary = true,
+                BoundsPx = new System.Drawing.Rectangle(0, 0, physW, physH),
+                WorkingAreaPx = new System.Drawing.Rectangle(0, 0, physW, physH - (int)Math.Round(48 * dpiScale)),
+                DpiScale = dpiScale
+            };
+        }
+
+        private static void TestWallpaperStudioV2()
+        {
+            Assert(WallpaperStudio.ArtworkPresets.Length >= 5, "WallpaperStudio v2: exposes 5 artistic scenic presets");
+            string tmpDir = Path.Combine(Path.GetTempPath(), "zarka_wp_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                foreach (var p in WallpaperStudio.ArtworkPresets)
+                {
+                    string outPng = Path.Combine(tmpDir, p.Id + ".png");
+                    WallpaperStudio.RenderPresetToPath(p.Id, outPng, 960, 540);
+                    var fi = new FileInfo(outPng);
+                    Assert(fi.Exists && fi.Length > 20 * 1024, "WallpaperStudio v2 (" + p.Id + "): renders valid PNG (" + (fi.Length / 1024) + " KB)");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tmpDir, true); } catch { }
+            }
+        }
+
+        private static void TestHudLayoutSmoke()
+        {
+            L.SetLanguage("en");
+            var scenarios = new[]
+            {
+                new { Name = "1280x720@150%DPI", Mon = MakeTestMonitor(1920, 1080, 1.5), Scale = 100 },
+                new { Name = "1280x720@150%DPI (Small 85%)", Mon = MakeTestMonitor(1920, 1080, 1.5), Scale = 85 },
+                new { Name = "1280x720@150%DPI (Large 112%)", Mon = MakeTestMonitor(1920, 1080, 1.5), Scale = 112 },
+                new { Name = "1920x1080@100%DPI", Mon = MakeTestMonitor(1920, 1080, 1.0), Scale = 100 },
+                new { Name = "1920x1080@100%DPI (Large 112%)", Mon = MakeTestMonitor(1920, 1080, 1.0), Scale = 112 }
+            };
+
+            foreach (var sc in scenarios)
+            {
+                var cfg = new AppConfig
+                {
+                    Language = "en",
+                    Theme = "DarkGlass",
+                    HudScalePercent = sc.Scale,
+                    ShowHudShortcutsShelf = true,
+                    ShowHudDeckRail = true,
+                    ShowHudStats = true,
+                    ShowHudCpuCard = true,
+                    ShowHudRamCard = true,
+                    ShowHudNetCard = true,
+                    ShowHudStorageCard = true,
+                    DesktopShortcuts = ConfigManager.GetDefaultDeckShortcuts()
+                };
+
+                for (int page = 0; page <= 2; page++)
+                {
+                    var r = DesktopWidgetWindow.RunLayoutSmokeCheck(cfg, sc.Mon, page);
+                    Assert(r.DashboardWidth > 400 && r.MeasuredWidth <= r.SafeWidth + 1.0,
+                        string.Format("HUD Layout [{0} P{1}]: width fits ({2:0} <= {3:0})", sc.Name, page, r.MeasuredWidth, r.SafeWidth));
+                    Assert(r.MeasuredHeight > 200 && r.MeasuredHeight <= r.SafeHeight + 1.0,
+                        string.Format("HUD Layout [{0} P{1}]: height fits zero-clip ({2:0} <= {3:0})", sc.Name, page, r.MeasuredHeight, r.SafeHeight));
+                    if (page == 0)
+                    {
+                        Assert(r.ClockHeight >= 40 && r.StatusStripHeight >= 10,
+                            string.Format("HUD Layout [{0} P0]: hero clock & status visible ({1:0}px / {2:0}px)", sc.Name, r.ClockHeight, r.StatusStripHeight));
+                    }
+                }
+            }
+
+            // Modular stat cards: 0 cards yields compact stage vs 4 cards at 1280x720 DIP
+            var mon720 = MakeTestMonitor(1920, 1080, 1.5);
+            var cfgFull = new AppConfig { Language = "en", ShowHudStats = true, DesktopShortcuts = ConfigManager.GetDefaultDeckShortcuts() };
+            var cfgNoStats = new AppConfig { Language = "en", ShowHudStats = false, DesktopShortcuts = ConfigManager.GetDefaultDeckShortcuts() };
+            var rFull = DesktopWidgetWindow.RunLayoutSmokeCheck(cfgFull, mon720, 0);
+            var rCompact = DesktopWidgetWindow.RunLayoutSmokeCheck(cfgNoStats, mon720, 0);
+            Assert(rCompact.MainStageHeight < rFull.MainStageHeight && rCompact.MeasuredHeight <= rCompact.SafeHeight + 1.0,
+                string.Format("HUD Layout [Modular Stats]: 0-card stage ({0:0}) is more compact than 4-card ({1:0})", rCompact.MainStageHeight, rFull.MainStageHeight));
+
+            // Ornamental Gold live dynamic frame on 1280x720@150%DPI across all 3 pages (includes framed Clock & Weather box)
+            var cfgGold = new AppConfig
+            {
+                Language = "en",
+                Theme = "LiquidGlass",
+                CardFrameStyle = "OrnamentalGold",
+                HudScalePercent = 100,
+                ShowHudShortcutsShelf = true,
+                ShowHudDeckRail = true,
+                DesktopShortcuts = ConfigManager.GetDefaultDeckShortcuts()
+            };
+            for (int p = 0; p <= 2; p++)
+            {
+                var rg = DesktopWidgetWindow.RunLayoutSmokeCheck(cfgGold, mon720, p);
+                Assert(rg.MeasuredWidth <= rg.SafeWidth + 1.0 && rg.MeasuredHeight <= rg.SafeHeight + 1.0,
+                    string.Format("HUD Layout [OrnamentalGold 720p P{0}]: fits zero-clip ({1:0}x{2:0} <= {3:0}x{4:0})", p, rg.MeasuredWidth, rg.MeasuredHeight, rg.SafeWidth, rg.SafeHeight));
             }
         }
     }
